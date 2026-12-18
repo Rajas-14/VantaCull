@@ -1,0 +1,2517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VantaCull — Photo Stacking, Best-Shot Culling &amp; PNG Watermark Studio</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            mintbg: '#F2F8F3',
+            mintsoft: '#E6F2E9',
+            minttint: '#D7EBDC',
+            mintborder: '#C6DFCD',
+            sage: {
+              50: '#F2F8F3',
+              100: '#E3F2E7',
+              200: '#C6E5CE',
+              300: '#9DD3AC',
+              400: '#6DBB86',
+              500: '#499F68',
+              600: '#358052',
+              700: '#296541',
+              800: '#204E33',
+              900: '#163623',
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      background-color: #F2F8F3;
+      color: #163623;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      overflow-x: hidden;
+    }
+    /* Custom pastel green scrollbars */
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #EBF5ED; }
+    ::-webkit-scrollbar-thumb { background: #B8D9C1; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94C5A2; }
+
+    /* Stacked deck card depth effect */
+    .stack-card-wrap {
+      position: relative;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .stack-card-wrap.has-stack::before,
+    .stack-card-wrap.has-stack::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 1rem;
+      background: #E6F2E9;
+      border: 1px solid #C2DEC9;
+      pointer-events: none;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .stack-card-wrap.has-stack::before {
+      transform: translate(5px, -5px) scale(0.985);
+      z-index: 0;
+      opacity: 0.95;
+    }
+    .stack-card-wrap.has-stack::after {
+      transform: translate(10px, -10px) scale(0.97);
+      z-index: -1;
+      opacity: 0.6;
+    }
+    .stack-card-wrap.has-stack:hover::before {
+      transform: translate(7px, -7px) scale(0.988);
+    }
+    .stack-card-wrap.has-stack:hover::after {
+      transform: translate(13px, -13px) scale(0.974);
+    }
+
+    /* Pastel sage range slider styling */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #CFE5D5;
+      height: 5px;
+      border-radius: 9999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 9999px;
+      background: #358052;
+      cursor: pointer;
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 1px 4px rgba(22, 54, 35, 0.25);
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 15px;
+      height: 15px;
+      border-radius: 9999px;
+      background: #358052;
+      cursor: pointer;
+      border: 2px solid #FFFFFF;
+    }
+
+    .checker-bg {
+      background-color: #EBF5ED;
+      background-image:
+        linear-gradient(45deg, #DCECE0 25%, transparent 25%),
+        linear-gradient(-45deg, #DCECE0 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #DCECE0 75%),
+        linear-gradient(-45deg, transparent 75%, #DCECE0 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-mintbg text-sage-900 antialiased selection:bg-sage-200 selection:text-sage-900">
+
+  <!-- Hidden file inputs -->
+  <input id="fileInputPhotos" type="file" accept="image/*" multiple class="hidden" />
+  <input id="fileInputFolder" type="file" accept="image/*" webkitdirectory directory multiple class="hidden" />
+  <input id="fileInputLogo" type="file" accept="image/png,image/svg+xml,image/webp" class="hidden" />
+
+  <!-- Global Drag & Drop Overlay -->
+  <div id="dropOverlay" class="fixed inset-0 z-50 hidden items-center justify-center bg-mintbg/90 backdrop-blur-md border-2 border-dashed border-sage-500 m-3 rounded-2xl pointer-events-none">
+    <div class="text-center px-6">
+      <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-sage-100 border border-sage-300 flex items-center justify-center text-sage-700 shadow-sm">
+        <i data-lucide="layers" class="w-8 h-8"></i>
+      </div>
+      <h2 class="text-2xl font-semibold tracking-tight text-sage-900">Drop Photos or Shoot Folder</h2>
+      <p class="text-sm text-sage-700 mt-1">Chunked client-side engine will hash, stack similar shots, and rank the sharpest frame on top.</p>
+    </div>
+  </div>
+
+  <!-- Top Navigation Header -->
+  <header class="sticky top-0 z-30 border-b border-mintborder bg-white/90 backdrop-blur-md">
+    <div class="max-w-[1600px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+      <!-- Brand -->
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-sage-400 to-sage-600 flex items-center justify-center text-white font-bold shadow-sm shrink-0">
+          <i data-lucide="aperture" class="w-4 h-4 stroke-[2.5]"></i>
+        </div>
+        <div class="leading-tight truncate">
+          <div class="flex items-center gap-2">
+            <span class="font-semibold tracking-tight text-sage-900 text-sm sm:text-base">VantaCull</span>
+            <span class="hidden sm:inline-block text-[10px] font-mono uppercase tracking-widest px-1.5 py-0.5 rounded bg-sage-100 text-sage-700 border border-sage-200">STUDIO</span>
+          </div>
+          <p class="hidden md:block text-[11px] text-sage-700/75 truncate">Perceptual Stacking · Best-Shot Culling · PNG Watermarking</p>
+        </div>
+      </div>
+
+      <!-- Primary Tabs -->
+      <nav class="flex items-center bg-mintsoft p-1 rounded-xl border border-mintborder shrink-0" aria-label="Workspace Views">
+        <button id="tabBtnStacks" data-tab="stacks" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-all bg-white text-sage-900 shadow-sm">
+          <i data-lucide="layers" class="w-3.5 h-3.5 text-sage-600"></i>
+          <span>Stacks</span>
+          <span id="badgeStackCount" class="ml-0.5 text-[11px] font-mono px-1.5 py-0.2 rounded-md bg-sage-100 text-sage-800">0</span>
+        </button>
+        <button id="tabBtnWatermark" data-tab="watermark" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-all text-sage-700 hover:text-sage-900">
+          <i data-lucide="stamp" class="w-3.5 h-3.5"></i>
+          <span>Watermark</span>
+          <span id="badgeWmCount" class="ml-0.5 text-[11px] font-mono px-1.5 py-0.2 rounded-md bg-sage-200/80 text-sage-800">0</span>
+        </button>
+        <button id="tabBtnEngine" data-tab="engine" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-all text-sage-700 hover:text-sage-900">
+          <i data-lucide="cpu" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Engine</span>
+        </button>
+      </nav>
+
+      <!-- Import Actions -->
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btnImportPhotos" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-mintsoft hover:bg-minttint text-sage-900 border border-mintborder transition flex items-center gap-1.5">
+          <i data-lucide="image-plus" class="w-3.5 h-3.5 text-sage-600"></i>
+          <span class="hidden sm:inline">Add Photos</span>
+          <span class="sm:hidden">Add</span>
+        </button>
+        <button id="btnImportFolder" class="hidden md:flex px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-sage-600 hover:bg-sage-700 text-white transition items-center gap-1.5 shadow-sm">
+          <i data-lucide="folder-up" class="w-3.5 h-3.5"></i>
+          <span>Import Folder</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Live High-Volume Processing Progress Bar -->
+    <div id="ingestProgressWrap" class="hidden border-t border-mintborder bg-mintsoft px-4 sm:px-6 py-2">
+      <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <span class="inline-flex h-2 w-2 rounded-full bg-sage-600 animate-pulse shrink-0"></span>
+          <span id="ingestStatusText" class="text-xs font-medium text-sage-900 truncate">Analyzing burst frames...</span>
+          <div class="flex-1 max-w-md h-1.5 bg-sage-200 rounded-full overflow-hidden">
+            <div id="ingestProgressBar" class="h-full bg-sage-600 transition-all duration-150" style="width: 0%"></div>
+          </div>
+          <span id="ingestCounterText" class="text-xs font-mono text-sage-700 shrink-0">0 / 0</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="ingestRateText" class="text-[11px] font-mono text-sage-700 hidden sm:inline">0 img/s</span>
+          <button id="btnCancelIngest" class="px-2.5 py-1 rounded-md text-xs bg-white hover:bg-rose-50 hover:text-rose-700 text-sage-800 border border-mintborder transition">Stop</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5">
+
+    <!-- ==================== TAB 1: STACKS & CULLING ==================== -->
+    <section id="viewStacks" class="space-y-5">
+      <!-- KPI Strip + Quick Actions -->
+      <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div class="bg-white border border-mintborder rounded-xl p-3.5 flex items-center justify-between shadow-sm">
+          <div>
+            <p class="text-[11px] uppercase tracking-wider text-sage-700/75 font-medium">Total Shots</p>
+            <p id="statTotalPhotos" class="text-xl font-semibold font-mono text-sage-900 mt-0.5">0</p>
+          </div>
+          <div class="w-9 h-9 rounded-lg bg-mintsoft flex items-center justify-center text-sage-600">
+            <i data-lucide="images" class="w-4 h-4"></i>
+          </div>
+        </div>
+        <div class="bg-white border border-mintborder rounded-xl p-3.5 flex items-center justify-between shadow-sm">
+          <div>
+            <p class="text-[11px] uppercase tracking-wider text-sage-700/75 font-medium">Similar Stacks</p>
+            <p id="statTotalStacks" class="text-xl font-semibold font-mono text-sage-700 mt-0.5">0</p>
+          </div>
+          <div class="w-9 h-9 rounded-lg bg-sage-100 flex items-center justify-center text-sage-700">
+            <i data-lucide="layers" class="w-4 h-4"></i>
+          </div>
+        </div>
+        <div class="bg-white border border-mintborder rounded-xl p-3.5 flex items-center justify-between shadow-sm">
+          <div>
+            <p class="text-[11px] uppercase tracking-wider text-sage-700/75 font-medium">Duplicates Grouped</p>
+            <p id="statDupesSaved" class="text-xl font-semibold font-mono text-emerald-700 mt-0.5">0%</p>
+          </div>
+          <div class="w-9 h-9 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-700">
+            <i data-lucide="sparkles" class="w-4 h-4"></i>
+          </div>
+        </div>
+        <div class="bg-white border border-mintborder rounded-xl p-3.5 flex items-center justify-between shadow-sm">
+          <div>
+            <p class="text-[11px] uppercase tracking-wider text-sage-700/75 font-medium">Top Picks Ready</p>
+            <p id="statTopPicks" class="text-xl font-semibold font-mono text-sage-900 mt-0.5">0</p>
+          </div>
+          <div class="w-9 h-9 rounded-lg bg-sage-100 flex items-center justify-center text-sage-700">
+            <i data-lucide="crown" class="w-4 h-4"></i>
+          </div>
+        </div>
+        <div class="col-span-2 lg:col-span-1 bg-gradient-to-br from-sage-100 to-white border border-sage-300 rounded-xl p-3.5 flex flex-col justify-between shadow-sm">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] uppercase tracking-wider text-sage-800 font-semibold">Best-Shot Export</span>
+            <i data-lucide="stamp" class="w-4 h-4 text-sage-700"></i>
+          </div>
+          <button id="btnGoWatermarkTop" class="mt-2 w-full py-1.5 px-3 rounded-lg bg-sage-600 hover:bg-sage-700 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5">
+            <span>Watermark Top Picks</span>
+            <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Filter, Similarity Slider & Workspace Controls Toolbar -->
+      <div class="bg-white border border-mintborder rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-sm">
+        <!-- Left: Filters + Search -->
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="relative">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-sage-600 absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+            <input id="searchInput" type="text" placeholder="Filter filename..." class="pl-8 pr-3 py-1.5 text-xs bg-mintbg border border-mintborder rounded-lg text-sage-900 placeholder-sage-700/50 focus:outline-none focus:border-sage-500 w-40 sm:w-48" />
+          </div>
+          <div class="flex items-center bg-mintsoft p-0.5 rounded-lg border border-mintborder text-xs">
+            <button data-filter="all" class="filter-pill px-2.5 py-1 rounded-md font-medium bg-white text-sage-900 shadow-sm">All</button>
+            <button data-filter="bursts" class="filter-pill px-2.5 py-1 rounded-md font-medium text-sage-700 hover:text-sage-900">Stacks (2+)</button>
+            <button data-filter="picked" class="filter-pill px-2.5 py-1 rounded-md font-medium text-sage-700 hover:text-sage-900">Picked</button>
+            <button data-filter="single" class="filter-pill px-2.5 py-1 rounded-md font-medium text-sage-700 hover:text-sage-900">Singles</button>
+          </div>
+          <select id="sortSelect" class="text-xs bg-mintbg border border-mintborder rounded-lg px-2.5 py-1.5 text-sage-900 focus:outline-none focus:border-sage-500">
+            <option value="score">Sort: Best Score</option>
+            <option value="size">Sort: Largest Stack</option>
+            <option value="name">Sort: Filename</option>
+            <option value="newest">Sort: Newest</option>
+          </select>
+        </div>
+
+        <!-- Right: Live Similarity Threshold Slider + Clear -->
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center gap-2.5 bg-mintbg px-3 py-1.5 rounded-lg border border-mintborder">
+            <span class="text-[11px] text-sage-700 whitespace-nowrap font-medium">Stack Similarity</span>
+            <input id="similaritySlider" type="range" min="4" max="24" value="16" class="w-24 sm:w-28" />
+            <span id="similarityLabel" class="text-[11px] font-mono text-sage-700 w-24 text-right whitespace-nowrap">Balanced (16)</span>
+          </div>
+
+          <button id="btnClearAll" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-mintbg hover:bg-rose-50 text-sage-700 hover:text-rose-700 border border-mintborder hover:border-rose-200 transition" title="Clear all photos">
+            Clear All
+          </button>
+        </div>
+      </div>
+
+      <!-- Stacks Grid -->
+      <div id="stacksGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 pt-1">
+        <!-- Populated dynamically -->
+      </div>
+
+      <!-- Pagination / Load More Bar (for 500+ stacks scalability) -->
+      <div id="paginationBar" class="hidden flex items-center justify-center gap-3 pt-2 pb-4">
+        <span id="paginationInfo" class="text-xs text-sage-700 font-mono"></span>
+        <button id="btnLoadMoreStacks" class="px-4 py-2 rounded-lg text-xs font-medium bg-white hover:bg-mintsoft text-sage-900 border border-mintborder transition shadow-sm">Load More Stacks</button>
+        <button id="btnShowAllStacks" class="px-3 py-2 rounded-lg text-xs font-medium bg-mintsoft hover:bg-minttint text-sage-800 border border-mintborder transition">Show All</button>
+      </div>
+
+      <!-- Clean Initial Empty State / Drop Zone -->
+      <div id="emptyStacksState" class="border-2 border-dashed border-sage-300 rounded-2xl bg-white/80 py-16 px-6 text-center shadow-sm">
+        <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-sage-100 border border-sage-200 flex items-center justify-center text-sage-700">
+          <i data-lucide="upload-cloud" class="w-8 h-8"></i>
+        </div>
+        <h3 class="text-xl font-semibold text-sage-900">Import Your Shoot Folder or Photos</h3>
+        <p class="text-sm text-sage-700/80 max-w-lg mx-auto mt-1.5 leading-relaxed">
+          Drag and drop hundreds or thousands of photos anywhere here. VantaCull hashes every frame locally in your browser, groups similar shots into stacks, places the sharpest &amp; best-exposed shot on top, and lets you stamp your PNG watermark on all Top Picks in one batch.
+        </p>
+        <div class="flex flex-wrap items-center justify-center gap-3 mt-6">
+          <button id="btnEmptyImportFolder" class="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-sage-600 hover:bg-sage-700 text-white transition shadow-sm flex items-center gap-2">
+            <i data-lucide="folder-up" class="w-4 h-4"></i>
+            <span>Import Shoot Folder</span>
+          </button>
+          <button id="btnEmptyImportPhotos" class="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-medium bg-mintsoft hover:bg-minttint text-sage-900 border border-mintborder transition flex items-center gap-2">
+            <i data-lucide="image-plus" class="w-4 h-4 text-sage-700"></i>
+            <span>Select Photos</span>
+          </button>
+          <button id="btnEmptySetupPng" class="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-medium bg-white hover:bg-mintsoft text-sage-800 border border-mintborder transition flex items-center gap-2">
+            <i data-lucide="stamp" class="w-4 h-4 text-sage-600"></i>
+            <span>Upload Watermark PNG</span>
+          </button>
+        </div>
+        <div class="mt-7 flex flex-wrap items-center justify-center gap-4 text-[11px] font-mono text-sage-700/75">
+          <span class="flex items-center gap-1.5"><i data-lucide="shield-check" class="w-3.5 h-3.5 text-sage-600"></i> 100% Local Processing</span>
+          <span class="flex items-center gap-1.5"><i data-lucide="cpu" class="w-3.5 h-3.5 text-sage-600"></i> Low-RAM 320px Proxy Thumbnails</span>
+          <span class="flex items-center gap-1.5"><i data-lucide="archive" class="w-3.5 h-3.5 text-sage-600"></i> Batch ZIP Watermark Export</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: WATERMARK STUDIO ==================== -->
+    <section id="viewWatermark" class="hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <!-- Left: Live Canvas Preview & Queue Filmstrip -->
+        <div class="lg:col-span-8 space-y-4">
+          <div class="bg-white border border-mintborder rounded-2xl overflow-hidden shadow-sm">
+            <!-- Preview Header -->
+            <div class="px-4 py-3 border-b border-mintborder flex flex-wrap items-center justify-between gap-2 bg-mintbg/50">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="px-2 py-0.5 rounded text-[10px] font-mono uppercase bg-sage-100 text-sage-800 border border-sage-200 font-semibold">Live Preview</span>
+                <span id="wmActiveFileName" class="text-xs font-mono text-sage-900 truncate">No photo selected</span>
+                <span id="wmActiveScoreBadge" class="text-[11px] font-mono text-emerald-700 font-semibold hidden"></span>
+              </div>
+              <div class="flex items-center gap-2">
+                <button id="btnWmToggleOriginal" class="px-2.5 py-1 rounded-md text-xs bg-white hover:bg-mintsoft text-sage-800 border border-mintborder transition flex items-center gap-1.5">
+                  <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+                  <span>Hold Original</span>
+                </button>
+                <div class="flex items-center bg-white rounded-md border border-mintborder">
+                  <button id="btnWmPrev" class="p-1.5 text-sage-600 hover:text-sage-900 transition" title="Previous Top Pick"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
+                  <span id="wmQueueCounter" class="text-[11px] font-mono text-sage-800 px-2">0 / 0</span>
+                  <button id="btnWmNext" class="p-1.5 text-sage-600 hover:text-sage-900 transition" title="Next Top Pick"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Canvas Viewport -->
+            <div class="checker-bg relative flex items-center justify-center p-3 sm:p-5 min-h-[340px] sm:min-h-[460px]">
+              <canvas id="wmPreviewCanvas" class="max-w-full max-h-[520px] rounded-lg shadow-lg border border-mintborder"></canvas>
+              <div id="wmEmptyNotice" class="hidden text-center py-12 px-4">
+                <div class="w-12 h-12 mx-auto mb-3 rounded-xl bg-white border border-mintborder flex items-center justify-center text-sage-600 shadow-sm">
+                  <i data-lucide="image" class="w-6 h-6"></i>
+                </div>
+                <p class="text-sm font-medium text-sage-900">No photos in the watermark queue yet</p>
+                <p class="text-xs text-sage-700/80 mt-1">Import photos first, or upload your Watermark PNG on the right so it's ready to stamp.</p>
+                <button id="btnWmBackToStacks" class="mt-3.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-sage-600 hover:bg-sage-700 text-white transition">Import Photos</button>
+              </div>
+            </div>
+
+            <!-- Queue Filmstrip -->
+            <div class="px-4 py-3 border-t border-mintborder bg-mintbg/70">
+              <div class="flex items-center justify-between mb-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-[11px] uppercase tracking-wider text-sage-700 font-semibold">Watermark Queue</span>
+                  <select id="wmTargetScope" class="text-xs bg-white border border-mintborder rounded-md px-2 py-1 text-sage-900 focus:outline-none focus:border-sage-500">
+                    <option value="top_picks">All Stack Top Picks</option>
+                    <option value="picked">Flagged Picks Only</option>
+                    <option value="all">All Imported Photos</option>
+                  </select>
+                </div>
+                <span id="wmQueueSummary" class="text-[11px] font-mono text-sage-700">0 photos queued</span>
+              </div>
+              <div id="wmFilmstrip" class="flex items-center gap-2 overflow-x-auto pb-1">
+                <!-- Populated dynamically -->
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Dedicated PNG Watermark Slot & Designer Panel -->
+        <div class="lg:col-span-4 bg-white border border-mintborder rounded-2xl p-4 space-y-4 shadow-sm">
+          <div class="flex items-center justify-between border-b border-mintborder pb-3">
+            <h2 class="text-sm font-semibold text-sage-900 flex items-center gap-2">
+              <i data-lucide="sliders-horizontal" class="w-4 h-4 text-sage-600"></i>
+              <span>Watermark Designer</span>
+            </h2>
+            <button id="btnWmResetSettings" class="text-[11px] text-sage-600 hover:text-sage-900 font-medium transition">Reset</button>
+          </div>
+
+          <!-- DEDICATED WATERMARK PNG SLOT (Always Visible, Click or Drag-and-Drop) -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="text-[11px] uppercase tracking-wider text-sage-800 font-semibold flex items-center gap-1.5">
+                <i data-lucide="file-image" class="w-3.5 h-3.5 text-sage-600"></i>
+                <span>Watermark PNG Slot</span>
+              </label>
+              <button id="btnRemoveLogo" class="hidden text-[11px] text-rose-600 hover:text-rose-700 font-medium transition">Remove PNG</button>
+            </div>
+
+            <div id="pngDropSlot" class="relative rounded-xl border-2 border-dashed border-sage-300 hover:border-sage-500 bg-mintbg/80 hover:bg-mintsoft/80 transition cursor-pointer p-3">
+              <!-- Empty PNG Slot State -->
+              <div id="pngSlotEmpty" class="flex items-center gap-3">
+                <div class="w-12 h-12 rounded-lg checker-bg border border-mintborder flex items-center justify-center text-sage-600 shrink-0">
+                  <i data-lucide="upload" class="w-5 h-5"></i>
+                </div>
+                <div class="min-w-0 flex-1">
+                  <p class="text-xs font-semibold text-sage-900">Drop transparent PNG here</p>
+                  <p class="text-[11px] text-sage-700/80">or click to browse (.png, .svg, .webp)</p>
+                </div>
+                <span class="px-2.5 py-1 rounded-lg bg-sage-600 text-white text-[11px] font-semibold shrink-0">Browse</span>
+              </div>
+
+              <!-- Loaded PNG Preview State -->
+              <div id="pngSlotLoaded" class="hidden flex items-center gap-3">
+                <div class="w-14 h-12 rounded-lg checker-bg border border-mintborder flex items-center justify-center p-1 overflow-hidden shrink-0">
+                  <img id="pngSlotThumb" src="" alt="Watermark PNG preview" class="max-w-full max-h-full object-contain" />
+                </div>
+                <div class="min-w-0 flex-1">
+                  <p id="pngSlotFilename" class="text-xs font-semibold text-sage-900 truncate">watermark.png</p>
+                  <p id="pngSlotMeta" class="text-[11px] font-mono text-sage-700">0 × 0 px</p>
+                </div>
+                <button id="btnReplaceLogo" type="button" class="px-2.5 py-1 rounded-lg bg-white hover:bg-mintsoft text-sage-800 border border-mintborder text-[11px] font-medium shrink-0">Replace</button>
+              </div>
+            </div>
+
+            <!-- PNG Color Treatment -->
+            <div class="flex items-center justify-between gap-2 pt-0.5">
+              <span class="text-[11px] text-sage-700">PNG Tone</span>
+              <div class="flex items-center bg-mintsoft p-0.5 rounded-lg border border-mintborder text-[11px]">
+                <button data-png-tone="original" class="png-tone-btn px-2 py-0.5 rounded font-medium bg-white text-sage-900 shadow-sm">Original</button>
+                <button data-png-tone="white" class="png-tone-btn px-2 py-0.5 rounded font-medium text-sage-700 hover:text-sage-900">Force White</button>
+                <button data-png-tone="dark" class="png-tone-btn px-2 py-0.5 rounded font-medium text-sage-700 hover:text-sage-900">Force Dark</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Mode Switcher -->
+          <div class="pt-2 border-t border-mintborder">
+            <label class="block text-[11px] uppercase tracking-wider text-sage-700/80 font-semibold mb-1.5">Watermark Mode</label>
+            <div class="grid grid-cols-3 bg-mintsoft p-1 rounded-lg border border-mintborder text-xs">
+              <button data-wm-mode="logo" class="wm-mode-btn py-1.5 rounded-md font-medium bg-white text-sage-900 shadow-sm">PNG Only</button>
+              <button data-wm-mode="both" class="wm-mode-btn py-1.5 rounded-md font-medium text-sage-700 hover:text-sage-900">PNG + Text</button>
+              <button data-wm-mode="text" class="wm-mode-btn py-1.5 rounded-md font-medium text-sage-700 hover:text-sage-900">Text Only</button>
+            </div>
+          </div>
+
+          <!-- Quick Presets -->
+          <div>
+            <label class="block text-[11px] uppercase tracking-wider text-sage-700/80 font-semibold mb-1.5">Layout Presets</label>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button data-wm-preset="png_corner" class="wm-preset-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-mintbg hover:bg-mintsoft text-sage-900 border border-mintborder text-left transition">PNG Corner Stamp</button>
+              <button data-wm-preset="vantagrid" class="wm-preset-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-mintbg hover:bg-mintsoft text-sage-900 border border-mintborder text-left transition">PNG + Handle</button>
+              <button data-wm-preset="proof" class="wm-preset-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-mintbg hover:bg-mintsoft text-sage-900 border border-mintborder text-left transition">Diagonal Proof</button>
+              <button data-wm-preset="editorial" class="wm-preset-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-mintbg hover:bg-mintsoft text-sage-900 border border-mintborder text-left transition">Editorial Pill</button>
+            </div>
+          </div>
+
+          <!-- Text Controls -->
+          <div id="wmTextControls" class="hidden space-y-2.5 pt-1 border-t border-mintborder">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[11px] text-sage-700 mb-1">Primary Mark</label>
+                <input id="wmPrimaryText" type="text" value="© VANTAGRID" class="w-full px-2.5 py-1.5 text-xs bg-mintbg border border-mintborder rounded-lg text-sage-900 focus:outline-none focus:border-sage-500" />
+              </div>
+              <div>
+                <label class="block text-[11px] text-sage-700 mb-1">Subtitle / Handle</label>
+                <input id="wmSubText" type="text" value="@vantagrid__" class="w-full px-2.5 py-1.5 text-xs bg-mintbg border border-mintborder rounded-lg text-sage-900 focus:outline-none focus:border-sage-500" />
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[11px] text-sage-700 mb-1">Font Family</label>
+                <select id="wmFontFamily" class="w-full px-2 py-1.5 text-xs bg-mintbg border border-mintborder rounded-lg text-sage-900">
+                  <option value="Inter, sans-serif">Inter (Clean Sans)</option>
+                  <option value="Georgia, 'Times New Roman', serif">Editorial Serif</option>
+                  <option value="'JetBrains Mono', monospace">JetBrains Mono</option>
+                  <option value="'Trebuchet MS', sans-serif">Geometric Display</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] text-sage-700 mb-1">Letter Spacing</label>
+                <div class="flex items-center gap-2 pt-1">
+                  <input id="wmLetterSpacing" type="range" min="0" max="10" value="3" class="flex-1" />
+                  <span id="wmLetterSpacingVal" class="text-[11px] font-mono text-sage-700 w-6 text-right">3</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Color, Opacity, Size -->
+          <div class="space-y-3 pt-2 border-t border-mintborder">
+            <div id="wmColorRow" class="flex items-center justify-between gap-2">
+              <span class="text-xs text-sage-700">Text / Mark Color</span>
+              <div class="flex items-center gap-1.5">
+                <button data-wm-color="#FFFFFF" class="wm-swatch w-5 h-5 rounded-full bg-white border border-sage-400 ring-2 ring-sage-600" title="White"></button>
+                <button data-wm-color="#C6E5CE" class="wm-swatch w-5 h-5 rounded-full bg-sage-200 border border-sage-400" title="Pastel Mint"></button>
+                <button data-wm-color="#E4E4E7" class="wm-swatch w-5 h-5 rounded-full bg-zinc-200 border border-sage-400" title="Silver"></button>
+                <button data-wm-color="#163623" class="wm-swatch w-5 h-5 rounded-full bg-sage-900 border border-sage-500" title="Deep Forest"></button>
+                <input id="wmColorPicker" type="color" value="#FFFFFF" class="w-6 h-6 rounded cursor-pointer bg-transparent border-0 p-0" title="Custom color" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <div class="flex justify-between text-[11px] mb-1">
+                  <span class="text-sage-700">Opacity</span>
+                  <span id="wmOpacityVal" class="font-mono text-sage-800 font-semibold">82%</span>
+                </div>
+                <input id="wmOpacity" type="range" min="10" max="100" value="82" class="w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between text-[11px] mb-1">
+                  <span class="text-sage-700">Size / Scale</span>
+                  <span id="wmScaleVal" class="font-mono text-sage-800 font-semibold">14%</span>
+                </div>
+                <input id="wmScale" type="range" min="4" max="45" value="14" class="w-full" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <div class="flex justify-between text-[11px] mb-1">
+                  <span class="text-sage-700">Margin</span>
+                  <span id="wmPaddingVal" class="font-mono text-sage-700">4%</span>
+                </div>
+                <input id="wmPadding" type="range" min="1" max="12" value="4" class="w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between text-[11px] mb-1">
+                  <span class="text-sage-700">Rotation</span>
+                  <span id="wmRotationVal" class="font-mono text-sage-700">0°</span>
+                </div>
+                <input id="wmRotation" type="range" min="-45" max="45" value="0" class="w-full" />
+              </div>
+            </div>
+
+            <!-- Anchor Grid + Toggles -->
+            <div class="flex items-start justify-between gap-3 pt-1">
+              <div>
+                <span class="block text-[11px] text-sage-700 mb-1.5">Position Anchor</span>
+                <div id="wmAnchorGrid" class="grid grid-cols-3 gap-1 w-24">
+                  <button data-anchor="tl" class="wm-anchor h-6 rounded bg-mintbg border border-mintborder hover:border-sage-500 text-sage-800 text-[10px]">↖</button>
+                  <button data-anchor="tc" class="wm-anchor h-6 rounded bg-mintbg border border-mintborder hover:border-sage-500 text-sage-800 text-[10px]">↑</button>
+                  <button data-anchor="tr" class="wm-anchor h-6 rounded bg-mintbg border border-mintborder hover:border-sage-500 text-sage-800 text-[10px]">↗</button>
+                  <button data-anchor="ml" class="wm-anchor h-6 rounded bg-mintbg border border-mintborder hover:border-sage-500 text-sage-800 text-[10px]">←</button>
+                  <button data-anchor="mc" class="wm-anchor h-6 rounded bg-mintbg border border-mintborder hover:border-sage-500 text-sage-800 text-[10px]">•</button>
+                  <button data-anchor="mr" class="wm-anchor h-6 rounded bg-mintbg border border-mintborder hover:border-sage-500 text-sage-800 text-[10px]">→</button>
+                  <button data-anchor="bl" class="wm-anchor h-6 rounded bg-mintbg border border-mintborder hover:border-sage-500 text-sage-800 text-[10px]">↙</button>
+                  <button data-anchor="bc" class="wm-anchor h-6 rounded bg-mintbg border border-mintborder hover:border-sage-500 text-sage-800 text-[10px]">↓</button>
+                  <button data-anchor="br" class="wm-anchor h-6 rounded bg-sage-600 text-white font-bold border border-sage-700 text-[10px]">↘</button>
+                </div>
+              </div>
+              <div class="flex-1 space-y-2 pt-5">
+                <label class="flex items-center justify-between text-xs text-sage-800 cursor-pointer">
+                  <span>Drop Shadow</span>
+                  <input id="wmShadowToggle" type="checkbox" checked class="accent-sage-600 w-3.5 h-3.5" />
+                </label>
+                <label class="flex items-center justify-between text-xs text-sage-800 cursor-pointer">
+                  <span>Backdrop Pill</span>
+                  <input id="wmBackdropToggle" type="checkbox" class="accent-sage-600 w-3.5 h-3.5" />
+                </label>
+                <label class="flex items-center justify-between text-xs text-sage-800 cursor-pointer">
+                  <span>Tiled Proofing</span>
+                  <input id="wmTiledToggle" type="checkbox" class="accent-sage-600 w-3.5 h-3.5" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Export Settings & Buttons -->
+          <div class="pt-3 border-t border-mintborder space-y-3">
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="block text-[10px] uppercase text-sage-700 mb-1">Format</label>
+                <select id="wmExportFormat" class="w-full px-2 py-1.5 text-xs bg-mintbg border border-mintborder rounded-lg text-sage-900">
+                  <option value="image/jpeg">JPEG</option>
+                  <option value="image/png">PNG</option>
+                  <option value="image/webp">WebP</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] uppercase text-sage-700 mb-1">Max Edge</label>
+                <select id="wmExportSize" class="w-full px-2 py-1.5 text-xs bg-mintbg border border-mintborder rounded-lg text-sage-900">
+                  <option value="0">Original</option>
+                  <option value="3840">4K (3840px)</option>
+                  <option value="2048" selected>Web (2048px)</option>
+                  <option value="1080">Social (1080px)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] uppercase text-sage-700 mb-1">Quality</label>
+                <select id="wmExportQuality" class="w-full px-2 py-1.5 text-xs bg-mintbg border border-mintborder rounded-lg text-sage-900">
+                  <option value="0.95">95%</option>
+                  <option value="0.90" selected>90%</option>
+                  <option value="0.82">82%</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Batch Export Progress -->
+            <div id="wmExportProgressWrap" class="hidden space-y-1">
+              <div class="flex justify-between text-[11px] font-mono">
+                <span id="wmExportProgressLabel" class="text-sage-700">Rendering...</span>
+                <span id="wmExportProgressPct" class="text-sage-900">0%</span>
+              </div>
+              <div class="h-1.5 bg-mintsoft rounded-full overflow-hidden">
+                <div id="wmExportProgressBar" class="h-full bg-sage-600 transition-all duration-150" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btnWmDownloadCurrent" class="py-2 px-3 rounded-xl text-xs font-medium bg-mintsoft hover:bg-minttint text-sage-900 border border-mintborder transition flex items-center justify-center gap-1.5">
+                <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                <span>Save Current</span>
+              </button>
+              <button id="btnWmBatchExport" class="py-2 px-3 rounded-xl text-xs font-semibold bg-sage-600 hover:bg-sage-700 text-white transition flex items-center justify-center gap-1.5 shadow-sm">
+                <i data-lucide="archive" class="w-3.5 h-3.5"></i>
+                <span id="btnWmBatchLabel">Export ZIP (0)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: ENGINE & PERFORMANCE ==================== -->
+    <section id="viewEngine" class="hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <!-- Scoring Weights -->
+        <div class="bg-white border border-mintborder rounded-2xl p-5 space-y-4 shadow-sm">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-sage-900 flex items-center gap-2">
+              <i data-lucide="award" class="w-4 h-4 text-sage-600"></i>
+              <span>Best-Shot Ranking Weights</span>
+            </h2>
+            <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-mintsoft text-sage-700 border border-mintborder">LIVE RE-RANK</span>
+          </div>
+          <p class="text-xs text-sage-700/85 leading-relaxed">Adjust how VantaCull scores every frame to promote the sharpest, best-exposed shot to the top of each stack.</p>
+
+          <div class="space-y-3.5 pt-1">
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-sage-900">Sharpness / Focus (Laplacian)</span>
+                <span id="weightSharpVal" class="font-mono text-sage-700 font-semibold">55%</span>
+              </div>
+              <input id="weightSharp" type="range" min="0" max="100" value="55" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-sage-900">Exposure Balance (Highlight/Shadow)</span>
+                <span id="weightExpVal" class="font-mono text-sage-700 font-semibold">30%</span>
+              </div>
+              <input id="weightExp" type="range" min="0" max="100" value="30" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-sage-900">Micro-Contrast &amp; Dynamic Range</span>
+                <span id="weightConVal" class="font-mono text-sage-700 font-semibold">15%</span>
+              </div>
+              <input id="weightCon" type="range" min="0" max="100" value="15" class="w-full" />
+            </div>
+          </div>
+
+          <button id="btnApplyWeights" class="w-full py-2 rounded-xl text-xs font-semibold bg-sage-600 hover:bg-sage-700 text-white transition">Re-Rank All Stacks Now</button>
+        </div>
+
+        <!-- Similarity & Clustering Engine -->
+        <div class="bg-white border border-mintborder rounded-2xl p-5 space-y-4 shadow-sm">
+          <h2 class="text-sm font-semibold text-sage-900 flex items-center gap-2">
+            <i data-lucide="git-merge" class="w-4 h-4 text-sage-600"></i>
+            <span>Similarity Clustering Engine</span>
+          </h2>
+          <p class="text-xs text-sage-700/85 leading-relaxed">Each photo is fingerprinted with a 64-bit Perceptual dHash and an illumination-invariant 24-bin Chromaticity Signature. Re-stacking 1,000+ photos runs in milliseconds from cached hashes.</p>
+
+          <div class="space-y-3">
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-sage-900">Max dHash Hamming Distance</span>
+                <span id="engineHammingVal" class="font-mono text-sage-700 font-semibold">16 / 64 bits</span>
+              </div>
+              <input id="engineHammingSlider" type="range" min="4" max="24" value="16" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-sage-900">Max Chromaticity Distance</span>
+                <span id="engineColorVal" class="font-mono text-sage-700 font-semibold">0.45</span>
+              </div>
+              <input id="engineColorSlider" type="range" min="15" max="80" value="45" class="w-full" />
+            </div>
+          </div>
+
+          <div class="p-3 rounded-xl bg-mintbg border border-mintborder space-y-1.5 text-xs">
+            <div class="flex justify-between">
+              <span class="text-sage-700">Last Re-Stack Time</span>
+              <span id="teleClusterMs" class="font-mono text-emerald-700 font-semibold">0.0 ms</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-sage-700">Ingestion Concurrency</span>
+              <span class="font-mono text-sage-900">4 frames / chunk</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-sage-700">Proxy Thumbnail Size</span>
+              <span class="font-mono text-sage-900">320px JPEG (Low-RAM)</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- High-Volume Data Telemetry & Session Controls -->
+        <div class="bg-white border border-mintborder rounded-2xl p-5 space-y-4 shadow-sm">
+          <h2 class="text-sm font-semibold text-sage-900 flex items-center gap-2">
+            <i data-lucide="gauge" class="w-4 h-4 text-sage-600"></i>
+            <span>Large-Dataset Telemetry</span>
+          </h2>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="p-3 rounded-xl bg-mintbg border border-mintborder">
+              <p class="text-[10px] uppercase text-sage-700">Catalog Size</p>
+              <p id="teleRawSize" class="text-base font-mono font-semibold text-sage-900 mt-0.5">0 B</p>
+            </div>
+            <div class="p-3 rounded-xl bg-mintbg border border-mintborder">
+              <p class="text-[10px] uppercase text-sage-700">Proxy Cache RAM</p>
+              <p id="teleProxyRam" class="text-base font-mono font-semibold text-emerald-700 mt-0.5">0 B</p>
+            </div>
+            <div class="p-3 rounded-xl bg-mintbg border border-mintborder">
+              <p class="text-[10px] uppercase text-sage-700">Avg Quality Score</p>
+              <p id="teleAvgScore" class="text-base font-mono font-semibold text-sage-800 mt-0.5">0 / 100</p>
+            </div>
+            <div class="p-3 rounded-xl bg-mintbg border border-mintborder">
+              <p class="text-[10px] uppercase text-sage-700">Throughput</p>
+              <p id="teleThroughput" class="text-base font-mono font-semibold text-sage-900 mt-0.5">Ready</p>
+            </div>
+          </div>
+
+          <div class="pt-1 space-y-2">
+            <p class="text-xs text-sage-700/85">Full-resolution originals stay on disk until inspected or exported, keeping browser RAM flat across multi-gigabyte shoots.</p>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btnEngineImportFolder" class="py-2 px-3 rounded-xl text-xs font-semibold bg-sage-600 hover:bg-sage-700 text-white transition">Import Folder</button>
+              <button id="btnEngineClearAll" class="py-2 px-3 rounded-xl text-xs font-medium bg-mintsoft hover:bg-rose-50 text-sage-900 hover:text-rose-700 border border-mintborder transition">Clear Workspace</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== STACK INSPECTOR & COMPARE MODAL ==================== -->
+  <div id="stackModal" class="fixed inset-0 z-40 hidden bg-mintbg/95 backdrop-blur-md flex flex-col">
+    <!-- Modal Header -->
+    <div class="px-4 sm:px-6 h-14 border-b border-mintborder bg-white flex items-center justify-between gap-3 shrink-0">
+      <div class="flex items-center gap-3 min-w-0">
+        <span id="modalStackBadge" class="px-2 py-0.5 rounded-md text-xs font-mono bg-sage-100 text-sage-800 border border-sage-200 shrink-0 font-semibold">Stack #1</span>
+        <h3 id="modalPhotoName" class="text-sm font-medium text-sage-900 truncate">IMG_0001.JPG</h3>
+        <span id="modalRankPill" class="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-mintsoft text-sage-800">Rank #1</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btnModalCompare" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-mintbg hover:bg-mintsoft text-sage-800 border border-mintborder transition flex items-center gap-1.5">
+          <i data-lucide="columns-2" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Compare vs Top</span>
+        </button>
+        <button id="btnModalPromote" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sage-600 hover:bg-sage-700 text-white transition flex items-center gap-1.5">
+          <i data-lucide="crown" class="w-3.5 h-3.5"></i>
+          <span>Set as Top Pick</span>
+        </button>
+        <button id="btnModalWatermark" class="hidden sm:flex px-3 py-1.5 rounded-lg text-xs font-medium bg-mintsoft hover:bg-minttint text-sage-900 border border-mintborder transition items-center gap-1.5">
+          <i data-lucide="stamp" class="w-3.5 h-3.5 text-sage-700"></i>
+          <span>Watermark</span>
+        </button>
+        <button id="btnCloseModal" class="p-1.5 rounded-lg bg-mintsoft hover:bg-minttint text-sage-800 transition" title="Close (Esc)">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Modal Body -->
+    <div class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+      <!-- Loupe / Compare Viewport -->
+      <div class="flex-1 min-h-0 flex flex-col bg-mintbg p-4 overflow-hidden">
+        <div id="modalLoupeContainer" class="flex-1 min-h-0 flex items-center justify-center gap-3 overflow-hidden">
+          <div id="modalPrimaryPane" class="relative h-full w-full flex items-center justify-center overflow-hidden rounded-xl bg-white border border-mintborder shadow-sm">
+            <img id="modalPrimaryImg" src="" alt="Inspected shot" class="max-h-full max-w-full object-contain transition-transform duration-200 cursor-zoom-in" />
+            <div id="modalPrimaryTag" class="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-white/90 backdrop-blur border border-mintborder text-xs font-mono text-sage-900 shadow-sm"></div>
+          </div>
+          <div id="modalComparePane" class="hidden relative h-full w-1/2 flex items-center justify-center overflow-hidden rounded-xl bg-white border-2 border-sage-500 shadow-sm">
+            <img id="modalCompareImg" src="" alt="Top Pick reference" class="max-h-full max-w-full object-contain" />
+            <div id="modalCompareTag" class="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-sage-600 text-white text-xs font-mono font-semibold shadow-sm"></div>
+          </div>
+        </div>
+
+        <!-- Bottom Filmstrip of Stack -->
+        <div class="mt-3 pt-3 border-t border-mintborder">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-[11px] font-mono text-sage-700">Sorted Best → Worst · Use ← / → to browse, Enter to Promote, P Pick, X Reject</span>
+            <div class="flex items-center gap-1.5">
+              <button id="btnModalPick" class="px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300 transition">Pick (P)</button>
+              <button id="btnModalReject" class="px-2.5 py-1 rounded-md text-xs font-medium bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-300 transition">Reject (X)</button>
+            </div>
+          </div>
+          <div id="modalFilmstrip" class="flex items-center gap-2.5 overflow-x-auto pb-1">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Sidebar: Telemetry & Quality Breakdown -->
+      <aside class="w-full lg:w-72 border-t lg:border-t-0 lg:border-l border-mintborder bg-white p-4 overflow-y-auto shrink-0 space-y-4">
+        <div>
+          <p class="text-[11px] uppercase tracking-wider text-sage-700 font-semibold">Composite Quality Score</p>
+          <div class="flex items-baseline gap-2 mt-1">
+            <span id="modalScoreBig" class="text-3xl font-bold font-mono text-sage-700">0</span>
+            <span class="text-xs text-sage-600 font-mono">/ 100</span>
+          </div>
+        </div>
+
+        <div class="space-y-2.5">
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-sage-700">Sharpness (Focus)</span>
+              <span id="modalSharpVal" class="font-mono text-sage-900 font-semibold">0</span>
+            </div>
+            <div class="h-1.5 bg-mintsoft rounded-full overflow-hidden">
+              <div id="modalSharpBar" class="h-full bg-sage-600 rounded-full" style="width: 0%"></div>
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-sage-700">Exposure Balance</span>
+              <span id="modalExpVal" class="font-mono text-sage-900 font-semibold">0</span>
+            </div>
+            <div class="h-1.5 bg-mintsoft rounded-full overflow-hidden">
+              <div id="modalExpBar" class="h-full bg-emerald-500 rounded-full" style="width: 0%"></div>
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-sage-700">Micro-Contrast</span>
+              <span id="modalConVal" class="font-mono text-sage-900 font-semibold">0</span>
+            </div>
+            <div class="h-1.5 bg-mintsoft rounded-full overflow-hidden">
+              <div id="modalConBar" class="h-full bg-teal-500 rounded-full" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-mintborder space-y-2 text-xs">
+          <div class="flex justify-between">
+            <span class="text-sage-700">Dimensions</span>
+            <span id="modalMetaDim" class="font-mono text-sage-900">—</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-sage-700">File Size</span>
+            <span id="modalMetaSize" class="font-mono text-sage-900">—</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-sage-700">Status</span>
+            <span id="modalMetaStatus" class="font-mono text-sage-900">Unflagged</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-sage-700">dHash Distance</span>
+            <span id="modalMetaDist" class="font-mono text-sage-900">0 bits</span>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // APPLICATION STATE
+      // =========================================================================
+      const state = {
+        activeTab: 'stacks',
+        photos: [],        // { id, name, sizeBytes, width, height, lastModified, thumbUrl, fileRef, dHashHi, dHashLo, hist, sharpness, exposure, contrast, score, status: 'none'|'picked'|'rejected', pinned: false }
+        stacks: [],        // { id, photos: [...], topPhotoId }
+        nextPhotoId: 1,
+        filterMode: 'all',
+        searchQuery: '',
+        sortMode: 'score',
+        visibleStackLimit: 24,
+        // Clustering & scoring parameters
+        hammingThreshold: 16,
+        colorThreshold: 0.45,
+        weights: { sharp: 55, exp: 30, con: 15 },
+        lastClusterMs: 0,
+        lastThroughput: 0,
+        // Ingestion queue control
+        ingesting: false,
+        cancelIngest: false,
+        // Modal inspector state
+        modalStackId: null,
+        modalPhotoId: null,
+        modalCompare: false,
+        modalZoomed: false,
+        // Watermark Studio state
+        wmScope: 'top_picks',
+        wmQueueIndex: 0,
+        wmHoldOriginal: false,
+        wmCustomLogoImg: null,
+        wmCustomLogoDataUrl: null,
+        wmCustomLogoName: '',
+        wmSettings: {
+          mode: 'logo',           // 'logo' (PNG Only) | 'both' (PNG + Text) | 'text'
+          pngTone: 'original',    // 'original' | 'white' | 'dark'
+          primaryText: '© VANTAGRID',
+          subText: '@vantagrid__',
+          fontFamily: 'Inter, sans-serif',
+          letterSpacing: 3,
+          color: '#FFFFFF',
+          opacity: 82,
+          scale: 14,              // 14% of image width/min-side for crisp PNG sizing
+          padding: 4,
+          rotation: 0,
+          anchor: 'br',
+          shadow: true,
+          backdrop: false,
+          tiled: false,
+          exportFormat: 'image/jpeg',
+          exportSize: 2048,
+          exportQuality: 0.90
+        }
+      };
+
+      // Load saved watermark preferences if available
+      try {
+        const savedWm = localStorage.getItem('vantacull_wm_v2');
+        if (savedWm) {
+          const parsed = JSON.parse(savedWm);
+          Object.assign(state.wmSettings, parsed);
+        }
+      } catch (_) {}
+
+      function saveWmPrefs() {
+        try {
+          localStorage.setItem('vantacull_wm_v2', JSON.stringify(state.wmSettings));
+        } catch (_) {}
+      }
+
+      // =========================================================================
+      // DOM HELPERS & TOASTS
+      // =========================================================================
+      const $ = (id) => document.getElementById(id);
+
+      function showToast(msg, type = 'info') {
+        const container = $('toastContainer');
+        const el = document.createElement('div');
+        const colors = {
+          info: 'bg-white border-mintborder text-sage-900',
+          success: 'bg-sage-600 border-sage-700 text-white',
+          warn: 'bg-amber-50 border-amber-300 text-amber-900',
+          error: 'bg-rose-50 border-rose-300 text-rose-900'
+        };
+        el.className = `pointer-events-auto px-3.5 py-2.5 rounded-xl border text-xs font-medium shadow-lg backdrop-blur-md transition-all duration-200 ${colors[type] || colors.info}`;
+        el.textContent = msg;
+        container.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transform = 'translateY(6px)';
+          setTimeout(() => el.remove(), 220);
+        }, 2800);
+      }
+
+      function formatBytes(bytes) {
+        if (!bytes || bytes <= 0) return '0 B';
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+        if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
+        return (bytes / 1073741824).toFixed(2) + ' GB';
+      }
+
+      function yieldFrame() {
+        return new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+
+      // =========================================================================
+      // REUSABLE OFFSCREEN ANALYSIS CANVASES (Memory-Safe for 1000+ Photos)
+      // =========================================================================
+      const hashCanvas = document.createElement('canvas');
+      hashCanvas.width = 9;
+      hashCanvas.height = 8;
+      const hashCtx = hashCanvas.getContext('2d', { willReadFrequently: true });
+
+      const metricCanvas = document.createElement('canvas');
+      metricCanvas.width = 160;
+      metricCanvas.height = 160;
+      const metricCtx = metricCanvas.getContext('2d', { willReadFrequently: true });
+
+      const thumbCanvas = document.createElement('canvas');
+      const thumbCtx = thumbCanvas.getContext('2d');
+
+      function analyzeDrawable(imgSource, origW, origH) {
+        // 1. 64-bit dHash (9x8 grayscale gradient)
+        hashCtx.drawImage(imgSource, 0, 0, 9, 8);
+        const hData = hashCtx.getImageData(0, 0, 9, 8).data;
+        let hi = 0, lo = 0;
+        let bitIdx = 0;
+        for (let y = 0; y < 8; y++) {
+          for (let x = 0; x < 8; x++) {
+            const i1 = (y * 9 + x) * 4;
+            const i2 = (y * 9 + x + 1) * 4;
+            const g1 = hData[i1] * 0.299 + hData[i1 + 1] * 0.587 + hData[i1 + 2] * 0.114;
+            const g2 = hData[i2] * 0.299 + hData[i2 + 1] * 0.587 + hData[i2 + 2] * 0.114;
+            if (g1 > g2) {
+              if (bitIdx < 32) hi |= (1 << bitIdx);
+              else lo |= (1 << (bitIdx - 32));
+            }
+            bitIdx++;
+          }
+        }
+
+        // 2. 160x160 Quality & Chromaticity Histogram Analysis
+        metricCtx.drawImage(imgSource, 0, 0, 160, 160);
+        const mData = metricCtx.getImageData(0, 0, 160, 160).data;
+        const N = 160 * 160;
+        const gray = new Float32Array(N);
+        const hist = new Float32Array(24);
+        let sumLum = 0;
+        let clippedHigh = 0;
+        let crushedLow = 0;
+
+        for (let i = 0; i < N; i++) {
+          const p = i * 4;
+          const r = mData[p];
+          const g = mData[p + 1];
+          const b = mData[p + 2];
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          gray[i] = lum;
+          sumLum += lum;
+          if (lum > 240 || r > 250 || g > 250 || b > 250) clippedHigh++;
+          if (lum < 8) crushedLow++;
+
+          const sumRGB = r + g + b + 1;
+          const nr = Math.min(7, Math.floor((r / sumRGB) * 12));
+          const ng = Math.min(7, Math.floor((g / sumRGB) * 12));
+          const nb = Math.min(7, Math.floor((b / sumRGB) * 12));
+          hist[nr] += 1;
+          hist[8 + ng] += 1;
+          hist[16 + nb] += 1;
+        }
+        for (let i = 0; i < 24; i++) hist[i] /= N;
+
+        const meanLum = sumLum / N;
+        let varLum = 0;
+        for (let i = 0; i < N; i++) {
+          const d = gray[i] - meanLum;
+          varLum += d * d;
+        }
+        const stdLum = Math.sqrt(varLum / N);
+
+        // Center-weighted Laplacian variance normalized by mean luminance
+        let lapSum = 0;
+        let lapCount = 0;
+        for (let y = 20; y < 140; y++) {
+          const row = y * 160;
+          for (let x = 20; x < 140; x++) {
+            const idx = row + x;
+            const lap = Math.abs(
+              4 * gray[idx] -
+              gray[idx - 1] -
+              gray[idx + 1] -
+              gray[idx - 160] -
+              gray[idx + 160]
+            );
+            lapSum += lap * lap;
+            lapCount++;
+          }
+        }
+        const lapVariance = lapSum / Math.max(1, lapCount);
+        const normLap = (lapVariance / Math.max(1600, meanLum * meanLum)) * 14400;
+        const sharpness = Math.min(99, Math.max(5, Math.round((Math.log1p(normLap) / Math.log1p(14000)) * 100)));
+
+        const highClipFrac = clippedHigh / N;
+        const lowClipFrac = crushedLow / N;
+        const extremeMeanPenalty = meanLum < 45 ? (45 - meanLum) * 0.9 : meanLum > 195 ? (meanLum - 195) * 1.1 : 0;
+        const clipPenalty = highClipFrac * 220 + lowClipFrac * 55;
+        const exposure = Math.min(98, Math.max(8, Math.round(96 - clipPenalty - extremeMeanPenalty)));
+
+        const contrast = Math.min(98, Math.max(8, Math.round((Math.min(stdLum, 76) / 76) * 96)));
+
+        // 3. Compact 320px proxy thumbnail
+        const maxThumb = 320;
+        const ratio = Math.min(maxThumb / Math.max(1, origW), maxThumb / Math.max(1, origH), 1);
+        thumbCanvas.width = Math.max(1, Math.round(origW * ratio));
+        thumbCanvas.height = Math.max(1, Math.round(origH * ratio));
+        thumbCtx.drawImage(imgSource, 0, 0, thumbCanvas.width, thumbCanvas.height);
+        const thumbUrl = thumbCanvas.toDataURL('image/jpeg', 0.76);
+
+        return {
+          dHashHi: hi >>> 0,
+          dHashLo: lo >>> 0,
+          hist,
+          sharpness,
+          exposure,
+          contrast,
+          thumbUrl
+        };
+      }
+
+      function computeCompositeScore(photo) {
+        const w = state.weights;
+        const totalW = Math.max(1, w.sharp + w.exp + w.con);
+        return Math.round(
+          (photo.sharpness * w.sharp + photo.exposure * w.exp + photo.contrast * w.con) / totalW
+        );
+      }
+
+      function popcount32(x) {
+        x = x - ((x >>> 1) & 0x55555555);
+        x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+        return (((x + (x >>> 4)) & 0x0F0F0F0F) * 0x01010101) >>> 24;
+      }
+
+      function hammingDistance(a, b) {
+        return popcount32((a.dHashHi ^ b.dHashHi) >>> 0) + popcount32((a.dHashLo ^ b.dHashLo) >>> 0);
+      }
+
+      function colorDistance(a, b) {
+        let sum = 0;
+        for (let i = 0; i < 24; i++) {
+          sum += Math.abs(a.hist[i] - b.hist[i]);
+        }
+        return sum / 3;
+      }
+
+      // =========================================================================
+      // SIMILARITY STACKING & BEST-SHOT-ON-TOP RANKING
+      // =========================================================================
+      function rebuildStacks() {
+        const t0 = performance.now();
+
+        for (let i = 0; i < state.photos.length; i++) {
+          state.photos[i].score = computeCompositeScore(state.photos[i]);
+        }
+
+        const clusters = [];
+        const hThresh = state.hammingThreshold;
+        const cThresh = state.colorThreshold;
+
+        for (let i = 0; i < state.photos.length; i++) {
+          const p = state.photos[i];
+          let bestCluster = null;
+          let bestDist = Infinity;
+
+          for (let c = 0; c < clusters.length; c++) {
+            const rep = clusters[c].rep;
+            const hDist = hammingDistance(p, rep);
+            if (hDist <= hThresh) {
+              const cDist = colorDistance(p, rep);
+              if ((hDist <= 8 || cDist <= cThresh) && hDist < bestDist) {
+                bestDist = hDist;
+                bestCluster = clusters[c];
+              }
+            }
+          }
+
+          if (bestCluster) {
+            bestCluster.photos.push(p);
+          } else {
+            clusters.push({
+              id: clusters.length + 1,
+              rep: p,
+              photos: [p]
+            });
+          }
+        }
+
+        state.stacks = clusters.map((cl, idx) => {
+          cl.photos.sort((a, b) => {
+            if (a.pinned && !b.pinned) return -1;
+            if (!a.pinned && b.pinned) return 1;
+            if (a.status === 'rejected' && b.status !== 'rejected') return 1;
+            if (a.status !== 'rejected' && b.status === 'rejected') return -1;
+            return b.score - a.score;
+          });
+          return {
+            id: idx + 1,
+            photos: cl.photos,
+            topPhotoId: cl.photos[0].id
+          };
+        });
+
+        state.lastClusterMs = performance.now() - t0;
+        renderAll();
+      }
+
+      // =========================================================================
+      // CHUNKED HIGH-VOLUME FILE INGESTION
+      // =========================================================================
+      function decodeImageElement(url) {
+        return new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+          img.src = url;
+        });
+      }
+
+      async function ingestFiles(fileList) {
+        const files = Array.from(fileList).filter((f) => f.type && f.type.startsWith('image/'));
+        if (!files.length) {
+          showToast('No supported image files found in selection.', 'warn');
+          return;
+        }
+
+        state.ingesting = true;
+        state.cancelIngest = false;
+        const progressWrap = $('ingestProgressWrap');
+        progressWrap.classList.remove('hidden');
+
+        const total = files.length;
+        let processed = 0;
+        const startT = performance.now();
+        const BATCH_SIZE = 4;
+
+        for (let i = 0; i < total; i += BATCH_SIZE) {
+          if (state.cancelIngest) break;
+          const batch = files.slice(i, i + BATCH_SIZE);
+
+          await Promise.all(
+            batch.map(async (file) => {
+              let objUrl = null;
+              try {
+                let drawable;
+                let w, h;
+                if (typeof createImageBitmap === 'function') {
+                  drawable = await createImageBitmap(file);
+                  w = drawable.width;
+                  h = drawable.height;
+                } else {
+                  objUrl = URL.createObjectURL(file);
+                  drawable = await decodeImageElement(objUrl);
+                  w = drawable.naturalWidth;
+                  h = drawable.naturalHeight;
+                }
+
+                const metrics = analyzeDrawable(drawable, w, h);
+                if (drawable && typeof drawable.close === 'function') {
+                  drawable.close();
+                }
+
+                const photo = {
+                  id: state.nextPhotoId++,
+                  name: file.name,
+                  sizeBytes: file.size || 0,
+                  width: w,
+                  height: h,
+                  lastModified: file.lastModified || Date.now(),
+                  thumbUrl: metrics.thumbUrl,
+                  fileRef: file,
+                  dHashHi: metrics.dHashHi,
+                  dHashLo: metrics.dHashLo,
+                  hist: metrics.hist,
+                  sharpness: metrics.sharpness,
+                  exposure: metrics.exposure,
+                  contrast: metrics.contrast,
+                  score: 0,
+                  status: 'none',
+                  pinned: false
+                };
+                photo.score = computeCompositeScore(photo);
+                state.photos.push(photo);
+              } catch (_) {
+                // Skip corrupt/unsupported image gracefully
+              } finally {
+                if (objUrl) URL.revokeObjectURL(objUrl);
+                processed++;
+              }
+            })
+          );
+
+          const elapsedSec = Math.max(0.05, (performance.now() - startT) / 1000);
+          const rate = Math.round(processed / elapsedSec);
+          state.lastThroughput = rate;
+          const pct = Math.round((processed / total) * 100);
+          $('ingestStatusText').textContent = `Hashing & scoring frames (${pct}%)...`;
+          $('ingestProgressBar').style.width = pct + '%';
+          $('ingestCounterText').textContent = `${processed} / ${total}`;
+          $('ingestRateText').textContent = `${rate} img/s`;
+
+          await yieldFrame();
+        }
+
+        state.ingesting = false;
+        progressWrap.classList.add('hidden');
+        rebuildStacks();
+        showToast(
+          state.cancelIngest
+            ? `Stopped after ${processed} photos.`
+            : `Stacked ${processed} photos into ${state.stacks.length} stacks.`,
+          'success'
+        );
+      }
+
+      async function loadFullImageForPhoto(photo) {
+        if (photo.fileRef) {
+          const url = URL.createObjectURL(photo.fileRef);
+          try {
+            const img = await decodeImageElement(url);
+            return { img, cleanup: () => URL.revokeObjectURL(url) };
+          } catch (err) {
+            URL.revokeObjectURL(url);
+            throw err;
+          }
+        }
+        const img = await decodeImageElement(photo.thumbUrl);
+        return { img, cleanup: () => {} };
+      }
+
+      // =========================================================================
+      // DEDICATED PNG WATERMARK LOADER
+      // =========================================================================
+      function handlePngWatermarkFile(file) {
+        if (!file || !file.type.startsWith('image/')) {
+          showToast('Please select a PNG, SVG, or WebP watermark image.', 'warn');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = reader.result;
+          decodeImageElement(dataUrl).then((img) => {
+            state.wmCustomLogoImg = img;
+            state.wmCustomLogoDataUrl = dataUrl;
+            state.wmCustomLogoName = file.name;
+            if (state.wmSettings.mode === 'text') {
+              state.wmSettings.mode = 'logo';
+            }
+            syncPngSlotUI();
+            syncWmControlsUI();
+            saveWmPrefs();
+            renderWatermarkStudio();
+            showToast(`Loaded PNG watermark: ${file.name}`, 'success');
+          }).catch(() => {
+            showToast('Could not decode watermark image.', 'error');
+          });
+        };
+        reader.readAsDataURL(file);
+      }
+
+      function syncPngSlotUI() {
+        const hasPng = Boolean(state.wmCustomLogoImg && state.wmCustomLogoDataUrl);
+        $('pngSlotEmpty').classList.toggle('hidden', hasPng);
+        $('pngSlotLoaded').classList.toggle('hidden', !hasPng);
+        $('btnRemoveLogo').classList.toggle('hidden', !hasPng);
+
+        if (hasPng) {
+          $('pngSlotThumb').src = state.wmCustomLogoDataUrl;
+          $('pngSlotFilename').textContent = state.wmCustomLogoName || 'watermark.png';
+          $('pngSlotMeta').textContent = `${state.wmCustomLogoImg.naturalWidth} × ${state.wmCustomLogoImg.naturalHeight} px`;
+        }
+      }
+
+      // =========================================================================
+      // RENDERING: STATS, STACKS GRID & ENGINE TELEMETRY
+      // =========================================================================
+      function getFilteredStacks() {
+        const q = state.searchQuery.trim().toLowerCase();
+        let list = state.stacks.filter((st) => {
+          if (state.filterMode === 'bursts' && st.photos.length < 2) return false;
+          if (state.filterMode === 'single' && st.photos.length > 1) return false;
+          if (state.filterMode === 'picked' && !st.photos.some((p) => p.status === 'picked')) return false;
+          if (q && !st.photos.some((p) => p.name.toLowerCase().includes(q))) return false;
+          return true;
+        });
+
+        list.sort((a, b) => {
+          const topA = a.photos[0];
+          const topB = b.photos[0];
+          if (state.sortMode === 'score') return topB.score - topA.score;
+          if (state.sortMode === 'size') return b.photos.length - a.photos.length;
+          if (state.sortMode === 'name') return topA.name.localeCompare(topB.name);
+          if (state.sortMode === 'newest') return topB.lastModified - topA.lastModified;
+          return 0;
+        });
+
+        return list;
+      }
+
+      function renderStatsAndTelemetry() {
+        const totalPhotos = state.photos.length;
+        const totalStacks = state.stacks.length;
+        const dupesGrouped = totalPhotos > 0 ? Math.max(0, totalPhotos - totalStacks) : 0;
+        const dupesPct = totalPhotos > 0 ? Math.round((dupesGrouped / totalPhotos) * 100) : 0;
+
+        $('statTotalPhotos').textContent = totalPhotos.toLocaleString();
+        $('statTotalStacks').textContent = totalStacks.toLocaleString();
+        $('statDupesSaved').textContent = dupesPct + '%';
+        $('statTopPicks').textContent = totalStacks.toLocaleString();
+        $('badgeStackCount').textContent = totalStacks;
+
+        const wmQueue = getWatermarkQueue();
+        $('badgeWmCount').textContent = wmQueue.length;
+        $('btnWmBatchLabel').textContent = `Export ZIP (${wmQueue.length})`;
+
+        const totalBytes = state.photos.reduce((acc, p) => acc + (p.sizeBytes || 0), 0);
+        const proxyBytes = state.photos.reduce((acc, p) => acc + (p.thumbUrl ? p.thumbUrl.length * 0.75 : 0), 0);
+        const avgScore = totalPhotos > 0
+          ? Math.round(state.photos.reduce((acc, p) => acc + p.score, 0) / totalPhotos)
+          : 0;
+
+        $('teleRawSize').textContent = formatBytes(totalBytes);
+        $('teleProxyRam').textContent = formatBytes(proxyBytes);
+        $('teleAvgScore').textContent = avgScore + ' / 100';
+        $('teleClusterMs').textContent = state.lastClusterMs.toFixed(1) + ' ms';
+        $('teleThroughput').textContent = state.lastThroughput > 0 ? state.lastThroughput + ' img/s' : 'Ready';
+      }
+
+      function renderStacksGrid() {
+        const grid = $('stacksGrid');
+        const empty = $('emptyStacksState');
+        const pagBar = $('paginationBar');
+        const filtered = getFilteredStacks();
+
+        if (!filtered.length) {
+          grid.innerHTML = '';
+          empty.classList.remove('hidden');
+          pagBar.classList.add('hidden');
+          return;
+        }
+        empty.classList.add('hidden');
+
+        const slice = filtered.slice(0, state.visibleStackLimit);
+        const html = slice.map((st) => {
+          const top = st.photos[0];
+          const count = st.photos.length;
+          const hasStack = count > 1;
+          const statusRing = top.status === 'picked'
+            ? 'ring-2 ring-sage-500'
+            : top.status === 'rejected'
+              ? 'opacity-60 ring-1 ring-rose-400'
+              : '';
+
+          return `
+            <div class="stack-card-wrap ${hasStack ? 'has-stack' : ''}" data-stack-id="${st.id}">
+              <div class="relative z-10 bg-white border border-mintborder hover:border-sage-500 rounded-2xl overflow-hidden transition-all duration-200 flex flex-col shadow-sm ${statusRing}">
+                <!-- Image Stage -->
+                <div class="relative aspect-[4/3] bg-mintsoft overflow-hidden cursor-pointer group" data-action="inspect-stack" data-stack-id="${st.id}">
+                  <img src="${top.thumbUrl}" alt="${top.name}" loading="lazy" class="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" />
+                  <div class="absolute inset-0 bg-gradient-to-t from-sage-900/80 via-transparent to-sage-900/30"></div>
+
+                  <!-- Top Left: Best Shot Crown Badge -->
+                  <div class="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-white/95 backdrop-blur border border-sage-200 text-sage-900 shadow-sm">
+                      <i data-lucide="crown" class="w-3 h-3 text-sage-600"></i>
+                      ${top.pinned ? 'PINNED' : 'TOP'} · ${top.score}
+                    </span>
+                    ${top.status === 'picked' ? '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-sage-600 text-white font-bold">PICK</span>' : ''}
+                  </div>
+
+                  <!-- Top Right: Stack Count Pill -->
+                  <div class="absolute top-2.5 right-2.5">
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-white/90 backdrop-blur border border-sage-200 text-sage-900 shadow-sm">
+                      <i data-lucide="layers" class="w-3 h-3 text-sage-600"></i>
+                      ${count} ${count === 1 ? 'shot' : 'shots'}
+                    </span>
+                  </div>
+
+                  <!-- Bottom Overlay -->
+                  <div class="absolute bottom-2.5 left-2.5 right-2.5 flex items-end justify-between gap-2">
+                    <div class="min-w-0">
+                      <p class="text-xs font-medium text-white truncate">${top.name}</p>
+                      <p class="text-[10px] font-mono text-sage-100/90 truncate">${top.width}×${top.height} · ${formatBytes(top.sizeBytes)}</p>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      <div class="text-right">
+                        <span class="block text-[9px] font-mono text-sage-100/80">SHARP</span>
+                        <span class="text-[11px] font-mono font-semibold text-white">${top.sharpness}</span>
+                      </div>
+                      <div class="text-right">
+                        <span class="block text-[9px] font-mono text-sage-100/80">EXP</span>
+                        <span class="text-[11px] font-mono font-semibold text-sage-200">${top.exposure}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Card Footer Actions -->
+                <div class="px-3 py-2.5 flex items-center justify-between gap-2 bg-white border-t border-mintborder">
+                  <button data-action="inspect-stack" data-stack-id="${st.id}" class="text-xs font-medium text-sage-800 hover:text-sage-600 transition flex items-center gap-1">
+                    <i data-lucide="scan-eye" class="w-3.5 h-3.5"></i>
+                    <span>${hasStack ? 'Inspect Stack' : 'Inspect'}</span>
+                  </button>
+                  <div class="flex items-center gap-1">
+                    <button data-action="toggle-pick" data-photo-id="${top.id}" class="p-1.5 rounded-lg border transition ${top.status === 'picked' ? 'bg-sage-600 border-sage-700 text-white' : 'bg-mintbg border-mintborder text-sage-700 hover:bg-mintsoft'}" title="Toggle Pick">
+                      <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                    </button>
+                    <button data-action="watermark-photo" data-photo-id="${top.id}" class="p-1.5 rounded-lg bg-mintbg border border-mintborder text-sage-700 hover:bg-sage-600 hover:text-white hover:border-sage-700 transition" title="Open in Watermark Studio">
+                      <i data-lucide="stamp" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        grid.innerHTML = html;
+
+        if (filtered.length > slice.length) {
+          pagBar.classList.remove('hidden');
+          $('paginationInfo').textContent = `Showing ${slice.length} of ${filtered.length} stacks`;
+        } else {
+          pagBar.classList.add('hidden');
+        }
+
+        if (window.lucide) lucide.createIcons();
+      }
+
+      // =========================================================================
+      // STACK INSPECTOR MODAL
+      // =========================================================================
+      function openStackModal(stackId, focusPhotoId = null) {
+        const stack = state.stacks.find((s) => s.id === stackId);
+        if (!stack) return;
+        state.modalStackId = stackId;
+        state.modalPhotoId = focusPhotoId || stack.photos[0].id;
+        state.modalCompare = false;
+        state.modalZoomed = false;
+        $('stackModal').classList.remove('hidden');
+        renderStackModal();
+      }
+
+      function closeStackModal() {
+        $('stackModal').classList.add('hidden');
+        state.modalStackId = null;
+        state.modalPhotoId = null;
+      }
+
+      async function renderStackModal() {
+        const stack = state.stacks.find((s) => s.id === state.modalStackId);
+        if (!stack) {
+          closeStackModal();
+          return;
+        }
+        const photo = stack.photos.find((p) => p.id === state.modalPhotoId) || stack.photos[0];
+        state.modalPhotoId = photo.id;
+        const topPhoto = stack.photos[0];
+        const rankIdx = stack.photos.findIndex((p) => p.id === photo.id) + 1;
+
+        $('modalStackBadge').textContent = `Stack #${stack.id} (${stack.photos.length})`;
+        $('modalPhotoName').textContent = photo.name;
+        $('modalRankPill').textContent = rankIdx === 1 ? '★ #1 Top Pick' : `Rank #${rankIdx} of ${stack.photos.length}`;
+
+        $('modalScoreBig').textContent = photo.score;
+        $('modalSharpVal').textContent = photo.sharpness;
+        $('modalSharpBar').style.width = photo.sharpness + '%';
+        $('modalExpVal').textContent = photo.exposure;
+        $('modalExpBar').style.width = photo.exposure + '%';
+        $('modalConVal').textContent = photo.contrast;
+        $('modalConBar').style.width = photo.contrast + '%';
+
+        $('modalMetaDim').textContent = `${photo.width} × ${photo.height}`;
+        $('modalMetaSize').textContent = formatBytes(photo.sizeBytes);
+        $('modalMetaStatus').textContent = photo.status === 'picked' ? 'Picked' : photo.status === 'rejected' ? 'Rejected' : 'Unflagged';
+        $('modalMetaDist').textContent = `${hammingDistance(photo, topPhoto)} bits`;
+
+        const promoteBtn = $('btnModalPromote');
+        if (photo.id === topPhoto.id) {
+          promoteBtn.classList.add('opacity-50');
+          promoteBtn.querySelector('span').textContent = 'Current Top Pick';
+        } else {
+          promoteBtn.classList.remove('opacity-50');
+          promoteBtn.querySelector('span').textContent = 'Set as Top Pick';
+        }
+
+        const primaryImg = $('modalPrimaryImg');
+        primaryImg.src = photo.thumbUrl;
+        if (photo.fileRef) {
+          const url = URL.createObjectURL(photo.fileRef);
+          primaryImg.onload = () => URL.revokeObjectURL(url);
+          primaryImg.src = url;
+        }
+        primaryImg.style.transform = state.modalZoomed ? 'scale(1.85)' : 'scale(1)';
+        primaryImg.style.cursor = state.modalZoomed ? 'zoom-out' : 'zoom-in';
+        $('modalPrimaryTag').textContent = `#${rankIdx} · Score ${photo.score} · ${photo.name}`;
+
+        const comparePane = $('modalComparePane');
+        const primaryPane = $('modalPrimaryPane');
+        const compareBtn = $('btnModalCompare');
+        if (state.modalCompare && stack.photos.length > 1) {
+          comparePane.classList.remove('hidden');
+          primaryPane.classList.remove('w-full');
+          primaryPane.classList.add('w-1/2');
+          compareBtn.classList.add('border-sage-600', 'bg-sage-100', 'text-sage-900');
+          const cImg = $('modalCompareImg');
+          cImg.src = topPhoto.thumbUrl;
+          if (topPhoto.fileRef) {
+            const url2 = URL.createObjectURL(topPhoto.fileRef);
+            cImg.onload = () => URL.revokeObjectURL(url2);
+            cImg.src = url2;
+          }
+          $('modalCompareTag').textContent = `TOP PICK (#1) · Score ${topPhoto.score}`;
+        } else {
+          comparePane.classList.add('hidden');
+          primaryPane.classList.add('w-full');
+          primaryPane.classList.remove('w-1/2');
+          compareBtn.classList.remove('border-sage-600', 'bg-sage-100', 'text-sage-900');
+        }
+
+        const strip = $('modalFilmstrip');
+        strip.innerHTML = stack.photos.map((p, idx) => {
+          const isSelected = p.id === photo.id;
+          const borderCls = isSelected
+            ? 'border-sage-600 ring-2 ring-sage-400/50'
+            : p.status === 'picked'
+              ? 'border-emerald-500'
+              : p.status === 'rejected'
+                ? 'border-rose-400 opacity-55'
+                : 'border-mintborder hover:border-sage-400';
+          return `
+            <button data-modal-photo-id="${p.id}" class="relative shrink-0 w-24 h-16 rounded-lg overflow-hidden border-2 transition ${borderCls}">
+              <img src="${p.thumbUrl}" alt="${p.name}" class="w-full h-full object-cover" />
+              <span class="absolute top-1 left-1 px-1 py-0.2 rounded text-[10px] font-mono ${idx === 0 ? 'bg-sage-600 text-white font-bold' : 'bg-white/90 text-sage-900'}">#${idx + 1}</span>
+              <span class="absolute bottom-1 right-1 px-1 rounded text-[10px] font-mono bg-sage-900/85 text-white">${p.score}</span>
+            </button>
+          `;
+        }).join('');
+
+        if (window.lucide) lucide.createIcons();
+      }
+
+      // =========================================================================
+      // WATERMARK STUDIO ENGINE (With Dedicated PNG Tinting & Scaling)
+      // =========================================================================
+      function getWatermarkQueue() {
+        if (state.wmScope === 'top_picks') {
+          return state.stacks.map((s) => s.photos[0]).filter(Boolean);
+        }
+        if (state.wmScope === 'picked') {
+          return state.photos.filter((p) => p.status === 'picked');
+        }
+        return state.photos;
+      }
+
+      function drawBuiltInMonogram(ctx, x, y, size, color) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = Math.max(1.5, size * 0.08);
+        ctx.beginPath();
+        ctx.arc(0, 0, size * 0.45, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-size * 0.22, -size * 0.16);
+        ctx.lineTo(0, size * 0.22);
+        ctx.lineTo(size * 0.22, -size * 0.16);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function getTintedPngCanvas(img, lw, lh, tone) {
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(lw));
+        c.height = Math.max(1, Math.round(lh));
+        const tctx = c.getContext('2d');
+        tctx.drawImage(img, 0, 0, c.width, c.height);
+        if (tone === 'white' || tone === 'dark') {
+          tctx.globalCompositeOperation = 'source-in';
+          tctx.fillStyle = tone === 'white' ? '#FFFFFF' : '#163623';
+          tctx.fillRect(0, 0, c.width, c.height);
+        }
+        return c;
+      }
+
+      function renderWatermarkOnCanvas(canvas, img, settings, skipWatermark = false) {
+        const w = canvas.width;
+        const h = canvas.height;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+
+        if (skipWatermark) return;
+
+        const minSide = Math.min(w, h);
+        // Scale slider (4..45) maps naturally to PNG width (4%..45% of image width) and proportional text size
+        const pngTargetMax = Math.max(24, Math.round(w * (settings.scale / 100)));
+        const fontSize = Math.max(12, Math.round(minSide * (settings.scale / 100) * 0.26));
+        const subSize = Math.max(10, Math.round(fontSize * 0.58));
+        const pad = Math.round(minSide * (settings.padding / 100));
+        const alpha = Math.max(0.05, Math.min(1, settings.opacity / 100));
+        const primary = (settings.primaryText || '').trim();
+        const sub = (settings.subText || '').trim();
+        const showLogo = settings.mode === 'logo' || settings.mode === 'both';
+        const showText = settings.mode === 'text' || settings.mode === 'both';
+
+        const drawSingleMark = (cx, cy, rotDeg, alignMode) => {
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate((rotDeg * Math.PI) / 180);
+          ctx.globalAlpha = alpha;
+
+          // Compute PNG dimensions
+          let lw = 0, lh = 0;
+          if (showLogo) {
+            if (state.wmCustomLogoImg) {
+              const ar = state.wmCustomLogoImg.naturalWidth / Math.max(1, state.wmCustomLogoImg.naturalHeight);
+              const box = settings.mode === 'both' ? Math.round(pngTargetMax * 0.65) : pngTargetMax;
+              if (ar >= 1) { lw = box; lh = Math.round(box / ar); }
+              else { lh = box; lw = Math.round(box * ar); }
+            } else {
+              lw = lh = Math.max(28, Math.round(fontSize * 1.45));
+            }
+          }
+
+          const gap = showLogo && showText ? Math.round(Math.max(10, fontSize * 0.45)) : 0;
+
+          ctx.font = `600 ${fontSize}px ${settings.fontFamily}`;
+          const spacedPrimary = settings.letterSpacing > 0
+            ? primary.split('').join('\u200A'.repeat(Math.min(4, Math.round(settings.letterSpacing / 2))))
+            : primary;
+          const pWidth = showText && primary ? ctx.measureText(spacedPrimary).width : 0;
+
+          ctx.font = `400 ${subSize}px ${settings.fontFamily}`;
+          const sWidth = showText && sub ? ctx.measureText(sub).width : 0;
+
+          const textW = Math.max(pWidth, sWidth);
+          const totalW = lw + gap + textW;
+          const textH = (showText && primary ? fontSize : 0) + (showText && sub ? subSize * 1.35 : 0);
+          const totalH = Math.max(lh, textH);
+
+          let ox = 0;
+          if (alignMode === 'left') ox = 0;
+          else if (alignMode === 'center') ox = -totalW / 2;
+          else if (alignMode === 'right') ox = -totalW;
+          const oy = -totalH / 2;
+
+          if (settings.backdrop) {
+            const pillPadX = Math.round(Math.max(12, fontSize * 0.6));
+            const pillPadY = Math.round(Math.max(8, fontSize * 0.35));
+            ctx.save();
+            ctx.globalAlpha = Math.min(0.68, alpha * 0.75);
+            ctx.fillStyle = settings.color.toLowerCase() === '#163623' ? '#F2F8F3' : '#163623';
+            const rx = ox - pillPadX;
+            const ry = oy - pillPadY;
+            const rw = totalW + pillPadX * 2;
+            const rh = totalH + pillPadY * 2;
+            const rad = Math.min(rh / 2, 16);
+            ctx.beginPath();
+            ctx.moveTo(rx + rad, ry);
+            ctx.lineTo(rx + rw - rad, ry);
+            ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + rad);
+            ctx.lineTo(rx + rw, ry + rh - rad);
+            ctx.quadraticCurveTo(rx + rw, ry + rh, rx + rw - rad, ry + rh);
+            ctx.lineTo(rx + rad, ry + rh);
+            ctx.quadraticCurveTo(rx, ry + rh, rx, ry + rh - rad);
+            ctx.lineTo(rx, ry + rad);
+            ctx.quadraticCurveTo(rx, ry, rx + rad, ry);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+
+          if (settings.shadow) {
+            ctx.shadowColor = 'rgba(0,0,0,0.55)';
+            ctx.shadowBlur = Math.max(4, Math.round(fontSize * 0.35));
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = Math.max(1, Math.round(fontSize * 0.08));
+          }
+
+          if (showLogo) {
+            const lx = ox + lw / 2;
+            const ly = oy + totalH / 2;
+            if (state.wmCustomLogoImg) {
+              const tinted = getTintedPngCanvas(state.wmCustomLogoImg, lw, lh, settings.pngTone || 'original');
+              ctx.drawImage(tinted, lx - lw / 2, ly - lh / 2, lw, lh);
+            } else {
+              drawBuiltInMonogram(ctx, lx, ly, lw, settings.color);
+            }
+          }
+
+          if (showText) {
+            ctx.fillStyle = settings.color;
+            ctx.textBaseline = 'top';
+            ctx.textAlign = 'left';
+            const tx = ox + lw + gap;
+            let ty = oy + (totalH - textH) / 2;
+            if (primary) {
+              ctx.font = `600 ${fontSize}px ${settings.fontFamily}`;
+              ctx.fillText(spacedPrimary, tx, ty);
+              ty += fontSize * 1.15;
+            }
+            if (sub) {
+              ctx.font = `400 ${subSize}px ${settings.fontFamily}`;
+              ctx.globalAlpha = alpha * 0.85;
+              ctx.fillText(sub, tx, ty);
+            }
+          }
+
+          ctx.restore();
+        };
+
+        if (settings.tiled) {
+          const stepX = Math.max(180, Math.round(w / 3.0));
+          const stepY = Math.max(140, Math.round(h / 3.0));
+          const tileAngle = settings.rotation !== 0 ? settings.rotation : -26;
+          for (let y = stepY * 0.4; y < h + stepY; y += stepY) {
+            for (let x = stepX * 0.3; x < w + stepX; x += stepX) {
+              drawSingleMark(x, y, tileAngle, 'center');
+            }
+          }
+        } else {
+          const anchor = settings.anchor || 'br';
+          let cx = w - pad;
+          let cy = h - pad - Math.max(20, pngTargetMax * 0.35);
+          let align = 'right';
+
+          if (anchor[1] === 'l') { cx = pad; align = 'left'; }
+          else if (anchor[1] === 'c') { cx = w / 2; align = 'center'; }
+          else { cx = w - pad; align = 'right'; }
+
+          const vOffset = Math.max(fontSize, state.wmCustomLogoImg ? pngTargetMax * 0.35 : fontSize * 0.9);
+          if (anchor[0] === 't') cy = pad + vOffset;
+          else if (anchor[0] === 'm') cy = h / 2;
+          else cy = h - pad - vOffset;
+
+          drawSingleMark(cx, cy, settings.rotation, align);
+        }
+      }
+
+      async function renderWatermarkStudio() {
+        const queue = getWatermarkQueue();
+        const canvas = $('wmPreviewCanvas');
+        const emptyNotice = $('wmEmptyNotice');
+
+        $('wmQueueSummary').textContent = `${queue.length} photo${queue.length === 1 ? '' : 's'} queued`;
+        $('btnWmBatchLabel').textContent = `Export ZIP (${queue.length})`;
+        $('badgeWmCount').textContent = queue.length;
+
+        if (!queue.length) {
+          canvas.classList.add('hidden');
+          emptyNotice.classList.remove('hidden');
+          $('wmActiveFileName').textContent = 'No photo selected';
+          $('wmActiveScoreBadge').classList.add('hidden');
+          $('wmQueueCounter').textContent = '0 / 0';
+          $('wmFilmstrip').innerHTML = '';
+          return;
+        }
+
+        canvas.classList.remove('hidden');
+        emptyNotice.classList.add('hidden');
+
+        if (state.wmQueueIndex >= queue.length) state.wmQueueIndex = 0;
+        if (state.wmQueueIndex < 0) state.wmQueueIndex = queue.length - 1;
+
+        const activePhoto = queue[state.wmQueueIndex];
+        $('wmActiveFileName').textContent = activePhoto.name;
+        const scoreBadge = $('wmActiveScoreBadge');
+        scoreBadge.textContent = `Score ${activePhoto.score}`;
+        scoreBadge.classList.remove('hidden');
+        $('wmQueueCounter').textContent = `${state.wmQueueIndex + 1} / ${queue.length}`;
+
+        const maxThumbs = Math.min(queue.length, 40);
+        $('wmFilmstrip').innerHTML = queue.slice(0, maxThumbs).map((p, idx) => `
+          <button data-wm-idx="${idx}" class="relative shrink-0 w-16 h-12 rounded-lg overflow-hidden border-2 transition ${idx === state.wmQueueIndex ? 'border-sage-600 ring-2 ring-sage-400/40' : 'border-mintborder hover:border-sage-400'}">
+            <img src="${p.thumbUrl}" alt="${p.name}" class="w-full h-full object-cover" />
+            <span class="absolute bottom-0.5 right-0.5 px-1 rounded text-[9px] font-mono bg-sage-900/85 text-white">${p.score}</span>
+          </button>
+        `).join('');
+
+        try {
+          const { img, cleanup } = await loadFullImageForPhoto(activePhoto);
+          const maxW = 1000;
+          const ratio = Math.min(maxW / Math.max(1, img.naturalWidth), 1);
+          canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio));
+          canvas.height = Math.max(1, Math.round(img.naturalHeight * ratio));
+          renderWatermarkOnCanvas(canvas, img, state.wmSettings, state.wmHoldOriginal);
+          cleanup();
+        } catch (_) {}
+      }
+
+      async function exportPhotoBlob(photo) {
+        const { img, cleanup } = await loadFullImageForPhoto(photo);
+        try {
+          const maxEdge = Number(state.wmSettings.exportSize) || 0;
+          let targetW = img.naturalWidth;
+          let targetH = img.naturalHeight;
+          if (maxEdge > 0 && Math.max(targetW, targetH) > maxEdge) {
+            const scale = maxEdge / Math.max(targetW, targetH);
+            targetW = Math.round(targetW * scale);
+            targetH = Math.round(targetH * scale);
+          }
+          const off = document.createElement('canvas');
+          off.width = targetW;
+          off.height = targetH;
+          renderWatermarkOnCanvas(off, img, state.wmSettings, false);
+
+          const fmt = state.wmSettings.exportFormat || 'image/jpeg';
+          const qual = Number(state.wmSettings.exportQuality) || 0.90;
+          const blob = await new Promise((resolve) => off.toBlob(resolve, fmt, qual));
+          const ext = fmt === 'image/png' ? 'png' : fmt === 'image/webp' ? 'webp' : 'jpg';
+          const baseName = photo.name.replace(/\.[^/.]+$/, '');
+          return { blob, filename: `${baseName}_wm.${ext}` };
+        } finally {
+          cleanup();
+        }
+      }
+
+      function triggerDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+      }
+
+      async function batchExportWatermarked() {
+        const queue = getWatermarkQueue();
+        if (!queue.length) {
+          showToast('No photos in queue to export.', 'warn');
+          return;
+        }
+
+        const progWrap = $('wmExportProgressWrap');
+        const progBar = $('wmExportProgressBar');
+        const progLbl = $('wmExportProgressLabel');
+        const progPct = $('wmExportProgressPct');
+        progWrap.classList.remove('hidden');
+
+        if (typeof window.JSZip === 'function' && queue.length > 1) {
+          const zip = new JSZip();
+          const folder = zip.folder('VantaCull_Watermarked');
+          for (let i = 0; i < queue.length; i++) {
+            const pct = Math.round(((i + 1) / queue.length) * 90);
+            progLbl.textContent = `Watermarking ${i + 1}/${queue.length}...`;
+            progPct.textContent = pct + '%';
+            progBar.style.width = pct + '%';
+            const { blob, filename } = await exportPhotoBlob(queue[i]);
+            folder.file(filename, blob);
+            await yieldFrame();
+          }
+          progLbl.textContent = 'Compressing ZIP archive...';
+          progPct.textContent = '96%';
+          progBar.style.width = '96%';
+          const zipBlob = await zip.generateAsync({ type: 'blob' });
+          triggerDownload(zipBlob, `VantaCull_TopPicks_${queue.length}.zip`);
+          progWrap.classList.add('hidden');
+          showToast(`Exported ${queue.length} watermarked Top Picks as ZIP!`, 'success');
+        } else {
+          progLbl.textContent = 'Rendering full resolution...';
+          progPct.textContent = '60%';
+          progBar.style.width = '60%';
+          const { blob, filename } = await exportPhotoBlob(queue[state.wmQueueIndex] || queue[0]);
+          triggerDownload(blob, filename);
+          progWrap.classList.add('hidden');
+          showToast(`Downloaded ${filename}`, 'success');
+        }
+      }
+
+      // =========================================================================
+      // SYNC WATERMARK CONTROLS UI FROM STATE
+      // =========================================================================
+      function syncWmControlsUI() {
+        const s = state.wmSettings;
+        $('wmPrimaryText').value = s.primaryText;
+        $('wmSubText').value = s.subText;
+        $('wmFontFamily').value = s.fontFamily;
+        $('wmLetterSpacing').value = s.letterSpacing;
+        $('wmLetterSpacingVal').textContent = s.letterSpacing;
+        $('wmColorPicker').value = s.color;
+        $('wmOpacity').value = s.opacity;
+        $('wmOpacityVal').textContent = s.opacity + '%';
+        $('wmScale').value = s.scale;
+        $('wmScaleVal').textContent = s.scale + '%';
+        $('wmPadding').value = s.padding;
+        $('wmPaddingVal').textContent = s.padding + '%';
+        $('wmRotation').value = s.rotation;
+        $('wmRotationVal').textContent = s.rotation + '°';
+        $('wmShadowToggle').checked = s.shadow;
+        $('wmBackdropToggle').checked = s.backdrop;
+        $('wmTiledToggle').checked = s.tiled;
+        $('wmExportFormat').value = s.exportFormat;
+        $('wmExportSize').value = String(s.exportSize);
+        $('wmExportQuality').value = String(s.exportQuality);
+
+        document.querySelectorAll('.wm-mode-btn').forEach((btn) => {
+          const active = btn.dataset.wmMode === s.mode;
+          btn.className = `wm-mode-btn py-1.5 rounded-md font-medium ${active ? 'bg-white text-sage-900 shadow-sm' : 'text-sage-700 hover:text-sage-900'}`;
+        });
+        $('wmTextControls').classList.toggle('hidden', s.mode === 'logo');
+
+        document.querySelectorAll('.png-tone-btn').forEach((btn) => {
+          const active = btn.dataset.pngTone === (s.pngTone || 'original');
+          btn.className = `png-tone-btn px-2 py-0.5 rounded font-medium ${active ? 'bg-white text-sage-900 shadow-sm' : 'text-sage-700 hover:text-sage-900'}`;
+        });
+
+        document.querySelectorAll('.wm-anchor').forEach((btn) => {
+          const active = btn.dataset.anchor === s.anchor && !s.tiled;
+          btn.className = active
+            ? 'wm-anchor h-6 rounded bg-sage-600 text-white font-bold border border-sage-700 text-[10px]'
+            : 'wm-anchor h-6 rounded bg-mintbg border border-mintborder hover:border-sage-500 text-sage-800 text-[10px]';
+        });
+
+        document.querySelectorAll('.wm-swatch').forEach((btn) => {
+          const active = btn.dataset.wmColor.toLowerCase() === s.color.toLowerCase();
+          btn.classList.toggle('ring-2', active);
+          btn.classList.toggle('ring-sage-600', active);
+        });
+      }
+
+      // =========================================================================
+      // TAB SWITCHING & GLOBAL RENDER
+      // =========================================================================
+      function switchTab(tabName) {
+        state.activeTab = tabName;
+        $('viewStacks').classList.toggle('hidden', tabName !== 'stacks');
+        $('viewWatermark').classList.toggle('hidden', tabName !== 'watermark');
+        $('viewEngine').classList.toggle('hidden', tabName !== 'engine');
+
+        document.querySelectorAll('.tab-btn').forEach((btn) => {
+          const active = btn.dataset.tab === tabName;
+          btn.className = active
+            ? 'tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-all bg-white text-sage-900 shadow-sm'
+            : 'tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-all text-sage-700 hover:text-sage-900';
+        });
+
+        if (tabName === 'watermark') {
+          syncPngSlotUI();
+          syncWmControlsUI();
+          renderWatermarkStudio();
+        }
+        if (window.lucide) lucide.createIcons();
+      }
+
+      function renderAll() {
+        renderStatsAndTelemetry();
+        renderStacksGrid();
+        if (state.activeTab === 'watermark') {
+          renderWatermarkStudio();
+        }
+        if (state.modalStackId !== null) {
+          renderStackModal();
+        }
+      }
+
+      // =========================================================================
+      // EVENT LISTENERS
+      // =========================================================================
+      function bindEvents() {
+        document.querySelectorAll('.tab-btn').forEach((btn) => {
+          btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+        });
+
+        // File & Folder Import
+        $('btnImportPhotos').addEventListener('click', () => $('fileInputPhotos').click());
+        $('btnImportFolder').addEventListener('click', () => $('fileInputFolder').click());
+        $('btnEmptyImportPhotos').addEventListener('click', () => $('fileInputPhotos').click());
+        $('btnEmptyImportFolder').addEventListener('click', () => $('fileInputFolder').click());
+        $('btnEngineImportFolder').addEventListener('click', () => $('fileInputFolder').click());
+        $('btnEmptySetupPng').addEventListener('click', () => {
+          switchTab('watermark');
+          $('fileInputLogo').click();
+        });
+
+        $('fileInputPhotos').addEventListener('change', (e) => {
+          if (e.target.files && e.target.files.length) ingestFiles(e.target.files);
+          e.target.value = '';
+        });
+        $('fileInputFolder').addEventListener('change', (e) => {
+          if (e.target.files && e.target.files.length) ingestFiles(e.target.files);
+          e.target.value = '';
+        });
+
+        $('btnCancelIngest').addEventListener('click', () => {
+          state.cancelIngest = true;
+        });
+
+        // Dedicated PNG Watermark Slot (Click + Drag-and-Drop)
+        const pngSlot = $('pngDropSlot');
+        pngSlot.addEventListener('click', () => $('fileInputLogo').click());
+        $('btnReplaceLogo').addEventListener('click', (e) => {
+          e.stopPropagation();
+          $('fileInputLogo').click();
+        });
+        $('btnRemoveLogo').addEventListener('click', () => {
+          state.wmCustomLogoImg = null;
+          state.wmCustomLogoDataUrl = null;
+          state.wmCustomLogoName = '';
+          syncPngSlotUI();
+          renderWatermarkStudio();
+          showToast('Removed custom PNG watermark.', 'info');
+        });
+        pngSlot.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          pngSlot.classList.add('border-sage-600', 'bg-sage-100');
+        });
+        pngSlot.addEventListener('dragleave', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          pngSlot.classList.remove('border-sage-600', 'bg-sage-100');
+        });
+        pngSlot.addEventListener('drop', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          pngSlot.classList.remove('border-sage-600', 'bg-sage-100');
+          if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+            handlePngWatermarkFile(e.dataTransfer.files[0]);
+          }
+        });
+        $('fileInputLogo').addEventListener('change', (e) => {
+          if (e.target.files && e.target.files[0]) {
+            handlePngWatermarkFile(e.target.files[0]);
+          }
+          e.target.value = '';
+        });
+
+        // Global Drag & Drop for Photo Shoots
+        let dragDepth = 0;
+        window.addEventListener('dragenter', (e) => {
+          if (e.target && e.target.closest && e.target.closest('#pngDropSlot')) return;
+          e.preventDefault();
+          dragDepth++;
+          $('dropOverlay').classList.remove('hidden');
+          $('dropOverlay').classList.add('flex');
+        });
+        window.addEventListener('dragleave', (e) => {
+          e.preventDefault();
+          dragDepth = Math.max(0, dragDepth - 1);
+          if (dragDepth === 0) {
+            $('dropOverlay').classList.add('hidden');
+            $('dropOverlay').classList.remove('flex');
+          }
+        });
+        window.addEventListener('dragover', (e) => e.preventDefault());
+        window.addEventListener('drop', (e) => {
+          if (e.target && e.target.closest && e.target.closest('#pngDropSlot')) {
+            dragDepth = 0;
+            $('dropOverlay').classList.add('hidden');
+            $('dropOverlay').classList.remove('flex');
+            return;
+          }
+          e.preventDefault();
+          dragDepth = 0;
+          $('dropOverlay').classList.add('hidden');
+          $('dropOverlay').classList.remove('flex');
+          if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+            ingestFiles(e.dataTransfer.files);
+          }
+        });
+
+        // Quick jump to Watermark Top Picks
+        $('btnGoWatermarkTop').addEventListener('click', () => {
+          state.wmScope = 'top_picks';
+          $('wmTargetScope').value = 'top_picks';
+          state.wmQueueIndex = 0;
+          switchTab('watermark');
+        });
+        $('btnWmBackToStacks').addEventListener('click', () => switchTab('stacks'));
+
+        // Filters, Search, Sort
+        $('searchInput').addEventListener('input', (e) => {
+          state.searchQuery = e.target.value;
+          state.visibleStackLimit = 24;
+          renderStacksGrid();
+        });
+        document.querySelectorAll('.filter-pill').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.filterMode = btn.dataset.filter;
+            state.visibleStackLimit = 24;
+            document.querySelectorAll('.filter-pill').forEach((b) => {
+              const active = b.dataset.filter === state.filterMode;
+              b.className = `filter-pill px-2.5 py-1 rounded-md font-medium ${active ? 'bg-white text-sage-900 shadow-sm' : 'text-sage-700 hover:text-sage-900'}`;
+            });
+            renderStacksGrid();
+          });
+        });
+        $('sortSelect').addEventListener('change', (e) => {
+          state.sortMode = e.target.value;
+          renderStacksGrid();
+        });
+
+        // Similarity Slider
+        const updateSimilarity = (val) => {
+          state.hammingThreshold = Number(val);
+          $('similaritySlider').value = val;
+          $('engineHammingSlider').value = val;
+          const lbl = val <= 10 ? `Tight (${val})` : val <= 16 ? `Balanced (${val})` : `Loose (${val})`;
+          $('similarityLabel').textContent = lbl;
+          $('engineHammingVal').textContent = `${val} / 64 bits`;
+          rebuildStacks();
+        };
+        $('similaritySlider').addEventListener('input', (e) => updateSimilarity(e.target.value));
+        $('engineHammingSlider').addEventListener('input', (e) => updateSimilarity(e.target.value));
+
+        $('engineColorSlider').addEventListener('input', (e) => {
+          state.colorThreshold = Number(e.target.value) / 100;
+          $('engineColorVal').textContent = state.colorThreshold.toFixed(2);
+          rebuildStacks();
+        });
+
+        // Pagination
+        $('btnLoadMoreStacks').addEventListener('click', () => {
+          state.visibleStackLimit += 24;
+          renderStacksGrid();
+        });
+        $('btnShowAllStacks').addEventListener('click', () => {
+          state.visibleStackLimit = Math.max(10000, state.stacks.length);
+          renderStacksGrid();
+        });
+
+        // Clear Workspace
+        const clearAll = () => {
+          state.photos = [];
+          state.stacks = [];
+          state.wmQueueIndex = 0;
+          renderAll();
+          showToast('Workspace cleared.', 'info');
+        };
+        $('btnClearAll').addEventListener('click', clearAll);
+        $('btnEngineClearAll').addEventListener('click', clearAll);
+
+        // Delegated Click Events on Stacks Grid
+        $('stacksGrid').addEventListener('click', (e) => {
+          const trigger = e.target.closest('[data-action]');
+          if (!trigger) return;
+          const action = trigger.dataset.action;
+          if (action === 'inspect-stack') {
+            openStackModal(Number(trigger.dataset.stackId));
+          } else if (action === 'toggle-pick') {
+            const p = state.photos.find((x) => x.id === Number(trigger.dataset.photoId));
+            if (p) {
+              p.status = p.status === 'picked' ? 'none' : 'picked';
+              renderAll();
+            }
+          } else if (action === 'watermark-photo') {
+            const pid = Number(trigger.dataset.photoId);
+            state.wmScope = 'top_picks';
+            $('wmTargetScope').value = 'top_picks';
+            const q = getWatermarkQueue();
+            const idx = q.findIndex((x) => x.id === pid);
+            state.wmQueueIndex = idx >= 0 ? idx : 0;
+            switchTab('watermark');
+          }
+        });
+
+        // Stack Modal Controls
+        $('btnCloseModal').addEventListener('click', closeStackModal);
+        $('modalPrimaryImg').addEventListener('click', () => {
+          state.modalZoomed = !state.modalZoomed;
+          renderStackModal();
+        });
+        $('btnModalCompare').addEventListener('click', () => {
+          state.modalCompare = !state.modalCompare;
+          renderStackModal();
+        });
+        $('btnModalPromote').addEventListener('click', () => {
+          const stack = state.stacks.find((s) => s.id === state.modalStackId);
+          if (!stack) return;
+          stack.photos.forEach((p) => { p.pinned = (p.id === state.modalPhotoId); });
+          rebuildStacks();
+          showToast('Promoted shot to #1 Top Pick in stack.', 'success');
+        });
+        $('btnModalPick').addEventListener('click', () => {
+          const p = state.photos.find((x) => x.id === state.modalPhotoId);
+          if (p) {
+            p.status = p.status === 'picked' ? 'none' : 'picked';
+            renderAll();
+          }
+        });
+        $('btnModalReject').addEventListener('click', () => {
+          const p = state.photos.find((x) => x.id === state.modalPhotoId);
+          if (p) {
+            p.status = p.status === 'rejected' ? 'none' : 'rejected';
+            p.pinned = false;
+            rebuildStacks();
+          }
+        });
+        $('btnModalWatermark').addEventListener('click', () => {
+          const pid = state.modalPhotoId;
+          closeStackModal();
+          state.wmScope = 'all';
+          $('wmTargetScope').value = 'all';
+          const q = getWatermarkQueue();
+          const idx = q.findIndex((x) => x.id === pid);
+          state.wmQueueIndex = idx >= 0 ? idx : 0;
+          switchTab('watermark');
+        });
+        $('modalFilmstrip').addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-modal-photo-id]');
+          if (!btn) return;
+          state.modalPhotoId = Number(btn.dataset.modalPhotoId);
+          state.modalZoomed = false;
+          renderStackModal();
+        });
+
+        window.addEventListener('keydown', (e) => {
+          if (state.modalStackId === null) return;
+          if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+          const stack = state.stacks.find((s) => s.id === state.modalStackId);
+          if (!stack) return;
+          const idx = stack.photos.findIndex((p) => p.id === state.modalPhotoId);
+
+          if (e.key === 'Escape') closeStackModal();
+          else if (e.key === 'ArrowRight' && idx < stack.photos.length - 1) {
+            state.modalPhotoId = stack.photos[idx + 1].id;
+            renderStackModal();
+          } else if (e.key === 'ArrowLeft' && idx > 0) {
+            state.modalPhotoId = stack.photos[idx - 1].id;
+            renderStackModal();
+          } else if (e.key === 'Enter') {
+            $('btnModalPromote').click();
+          } else if (e.key.toLowerCase() === 'p') {
+            $('btnModalPick').click();
+          } else if (e.key.toLowerCase() === 'x') {
+            $('btnModalReject').click();
+          } else if (e.key.toLowerCase() === 'c') {
+            $('btnModalCompare').click();
+          }
+        });
+
+        // Scoring Weights (Engine Tab)
+        const syncWeights = () => {
+          state.weights.sharp = Number($('weightSharp').value);
+          state.weights.exp = Number($('weightExp').value);
+          state.weights.con = Number($('weightCon').value);
+          const total = Math.max(1, state.weights.sharp + state.weights.exp + state.weights.con);
+          $('weightSharpVal').textContent = Math.round((state.weights.sharp / total) * 100) + '%';
+          $('weightExpVal').textContent = Math.round((state.weights.exp / total) * 100) + '%';
+          $('weightConVal').textContent = Math.round((state.weights.con / total) * 100) + '%';
+        };
+        $('weightSharp').addEventListener('input', syncWeights);
+        $('weightExp').addEventListener('input', syncWeights);
+        $('weightCon').addEventListener('input', syncWeights);
+        $('btnApplyWeights').addEventListener('click', () => {
+          rebuildStacks();
+          showToast('Re-ranked all stacks using updated weights.', 'success');
+        });
+
+        // Watermark Studio Controls
+        const onWmChange = () => {
+          saveWmPrefs();
+          renderWatermarkStudio();
+        };
+
+        $('wmTargetScope').addEventListener('change', (e) => {
+          state.wmScope = e.target.value;
+          state.wmQueueIndex = 0;
+          renderWatermarkStudio();
+        });
+        $('btnWmPrev').addEventListener('click', () => {
+          state.wmQueueIndex--;
+          renderWatermarkStudio();
+        });
+        $('btnWmNext').addEventListener('click', () => {
+          state.wmQueueIndex++;
+          renderWatermarkStudio();
+        });
+        $('wmFilmstrip').addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-wm-idx]');
+          if (!btn) return;
+          state.wmQueueIndex = Number(btn.dataset.wmIdx);
+          renderWatermarkStudio();
+        });
+
+        const origBtn = $('btnWmToggleOriginal');
+        origBtn.addEventListener('mousedown', () => { state.wmHoldOriginal = true; renderWatermarkStudio(); });
+        origBtn.addEventListener('mouseup', () => { state.wmHoldOriginal = false; renderWatermarkStudio(); });
+        origBtn.addEventListener('mouseleave', () => { if (state.wmHoldOriginal) { state.wmHoldOriginal = false; renderWatermarkStudio(); } });
+        origBtn.addEventListener('touchstart', (e) => { e.preventDefault(); state.wmHoldOriginal = true; renderWatermarkStudio(); });
+        origBtn.addEventListener('touchend', () => { state.wmHoldOriginal = false; renderWatermarkStudio(); });
+
+        document.querySelectorAll('.wm-mode-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.wmSettings.mode = btn.dataset.wmMode;
+            syncWmControlsUI();
+            onWmChange();
+          });
+        });
+
+        document.querySelectorAll('.png-tone-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.wmSettings.pngTone = btn.dataset.pngTone;
+            syncWmControlsUI();
+            onWmChange();
+          });
+        });
+
+        const WM_PRESETS = {
+          png_corner: { mode: 'logo', pngTone: 'original', opacity: 85, scale: 14, padding: 4, rotation: 0, anchor: 'br', shadow: true, backdrop: false, tiled: false },
+          vantagrid: { mode: 'both', pngTone: 'original', primaryText: '© VANTAGRID', subText: '@vantagrid__', fontFamily: 'Inter, sans-serif', letterSpacing: 3, color: '#FFFFFF', opacity: 80, scale: 14, padding: 4, rotation: 0, anchor: 'br', shadow: true, backdrop: false, tiled: false },
+          proof: { mode: 'logo', pngTone: 'white', primaryText: 'PROOF', subText: '© VANTAGRID', fontFamily: 'Inter, sans-serif', letterSpacing: 5, color: '#FFFFFF', opacity: 28, scale: 16, padding: 4, rotation: -24, anchor: 'mc', shadow: false, backdrop: false, tiled: true },
+          editorial: { mode: 'both', pngTone: 'white', primaryText: '© VANTAGRID', subText: 'SELECTED FRAME', fontFamily: "'JetBrains Mono', monospace", letterSpacing: 3, color: '#FFFFFF', opacity: 90, scale: 12, padding: 4, rotation: 0, anchor: 'bl', shadow: false, backdrop: true, tiled: false }
+        };
+        document.querySelectorAll('.wm-preset-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const preset = WM_PRESETS[btn.dataset.wmPreset];
+            if (preset) {
+              Object.assign(state.wmSettings, preset);
+              syncWmControlsUI();
+              onWmChange();
+            }
+          });
+        });
+
+        $('btnWmResetSettings').addEventListener('click', () => {
+          Object.assign(state.wmSettings, WM_PRESETS.png_corner);
+          syncWmControlsUI();
+          onWmChange();
+        });
+
+        $('wmPrimaryText').addEventListener('input', (e) => { state.wmSettings.primaryText = e.target.value; onWmChange(); });
+        $('wmSubText').addEventListener('input', (e) => { state.wmSettings.subText = e.target.value; onWmChange(); });
+        $('wmFontFamily').addEventListener('change', (e) => { state.wmSettings.fontFamily = e.target.value; onWmChange(); });
+        $('wmLetterSpacing').addEventListener('input', (e) => {
+          state.wmSettings.letterSpacing = Number(e.target.value);
+          $('wmLetterSpacingVal').textContent = e.target.value;
+          onWmChange();
+        });
+        $('wmColorPicker').addEventListener('input', (e) => {
+          state.wmSettings.color = e.target.value;
+          syncWmControlsUI();
+          onWmChange();
+        });
+        document.querySelectorAll('.wm-swatch').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.wmSettings.color = btn.dataset.wmColor;
+            syncWmControlsUI();
+            onWmChange();
+          });
+        });
+        $('wmOpacity').addEventListener('input', (e) => {
+          state.wmSettings.opacity = Number(e.target.value);
+          $('wmOpacityVal').textContent = e.target.value + '%';
+          onWmChange();
+        });
+        $('wmScale').addEventListener('input', (e) => {
+          state.wmSettings.scale = Number(e.target.value);
+          $('wmScaleVal').textContent = e.target.value + '%';
+          onWmChange();
+        });
+        $('wmPadding').addEventListener('input', (e) => {
+          state.wmSettings.padding = Number(e.target.value);
+          $('wmPaddingVal').textContent = e.target.value + '%';
+          onWmChange();
+        });
+        $('wmRotation').addEventListener('input', (e) => {
+          state.wmSettings.rotation = Number(e.target.value);
+          $('wmRotationVal').textContent = e.target.value + '°';
+          onWmChange();
+        });
+        document.querySelectorAll('.wm-anchor').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.wmSettings.anchor = btn.dataset.anchor;
+            state.wmSettings.tiled = false;
+            syncWmControlsUI();
+            onWmChange();
+          });
+        });
+        $('wmShadowToggle').addEventListener('change', (e) => { state.wmSettings.shadow = e.target.checked; onWmChange(); });
+        $('wmBackdropToggle').addEventListener('change', (e) => { state.wmSettings.backdrop = e.target.checked; onWmChange(); });
+        $('wmTiledToggle').addEventListener('change', (e) => {
+          state.wmSettings.tiled = e.target.checked;
+          syncWmControlsUI();
+          onWmChange();
+        });
+
+        $('wmExportFormat').addEventListener('change', (e) => { state.wmSettings.exportFormat = e.target.value; saveWmPrefs(); });
+        $('wmExportSize').addEventListener('change', (e) => { state.wmSettings.exportSize = Number(e.target.value); saveWmPrefs(); });
+        $('wmExportQuality').addEventListener('change', (e) => { state.wmSettings.exportQuality = Number(e.target.value); saveWmPrefs(); });
+
+        $('btnWmDownloadCurrent').addEventListener('click', async () => {
+          const q = getWatermarkQueue();
+          if (!q.length) return showToast('No photo selected.', 'warn');
+          const { blob, filename } = await exportPhotoBlob(q[state.wmQueueIndex] || q[0]);
+          triggerDownload(blob, filename);
+          showToast(`Saved ${filename}`, 'success');
+        });
+        $('btnWmBatchExport').addEventListener('click', batchExportWatermarked);
+      }
+
+      // =========================================================================
+      // BOOTSTRAP
+      // =========================================================================
+      window.addEventListener('DOMContentLoaded', () => {
+        bindEvents();
+        syncPngSlotUI();
+        syncWmControlsUI();
+        renderAll();
+        if (window.lucide) lucide.createIcons();
+      });
+    })();
+  </script>
+</body>
+</html>
